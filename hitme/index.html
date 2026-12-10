@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hit me</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-180.png">
+<meta name="theme-color" content="#d63a2f">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Hit me">
+<style>
+html,body{margin:0;height:100%;background:#0f1012;color:#f1f2f4;font:17px/1.5 system-ui,sans-serif}
+main{min-height:100%;display:grid;place-content:center;gap:18px;text-align:center;padding:24px}
+img{width:180px;height:180px;margin:0 auto}
+a{display:block;background:#d63a2f;color:#fff;text-decoration:none;font-weight:700;border-radius:14px;padding:14px 20px}
+p{margin:0;color:#9aa1ab;font-size:15px;max-width:22em}
+</style>
+<script>
+// Opened from the installed icon: go straight to the app.
+var APP='https://claude.ai/artifact/GFDQKx3fYTEQMXcYFhadjV';
+var standalone=(window.matchMedia&&matchMedia('(display-mode: standalone)').matches)||navigator.standalone||/[?&]app=1/.test(location.search);
+if(standalone) location.replace(APP);
+</script>
+</head><body><main>
+<img src="icon-512.png" alt="">
+<a href="https://claude.ai/artifact/GFDQKx3fYTEQMXcYFhadjV">Open Hit me</a>
+<p>To put Hit me on your home screen: Chrome ⋮ → <b>Install app</b>.</p>
+</main></body></html>
