@@ -8,3 +8,12 @@ Each app gets its own folder with:
 - icon-512.png, icon-192.png, icon-180.png
 
 Guy's phone is Android (Samsung A54): install via Chrome ⋮ → Install app.
+
+## hitme-app/ — standalone Hit me (no Claude needed)
+
+The full Hit me app, served directly from GitHub Pages and installable on any phone (used by Guy's wife).
+- Built from the Claude artifact's index.html: `python3 tools/build_hitme_app.py /path/to/index.html`
+  (adds manifest/icon/service-worker tags, strips the artifact thumbnail, bumps the sw.js cache version).
+- The page detects github.io (`SOLO`): data stays on the phone (localStorage, persistent-storage requested),
+  defaults have controlled training and knee support OFF, Settings shows Backup save/restore.
+- After changing the artifact, rebuild and push so the standalone copy gets the same features.
