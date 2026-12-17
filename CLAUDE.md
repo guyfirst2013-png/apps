@@ -9,7 +9,7 @@ Each app gets its own folder with:
 
 Guy's phone is Android (Samsung A54): install via Chrome ⋮ → Install app.
 
-## hitme-app/ — standalone Hit me (no Claude needed)
+## gym/ — standalone Hit me (no Claude needed)
 
 The full Hit me app, served directly from GitHub Pages and installable on any phone (used by Guy's wife).
 - Built from the Claude artifact's index.html: `python3 tools/build_hitme_app.py /path/to/index.html`

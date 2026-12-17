@@ -11,7 +11,7 @@ assert src.count('<title>Hit me</title>') == 1
 src = src.replace('<title>Hit me</title>', '<title>Hit me</title>' + head)
 sw = "<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js')</script>"
 i = src.rindex('</body>'); src = src[:i] + sw + src[i:]
-out = pathlib.Path(__file__).resolve().parent.parent / 'hitme-app'
+out = pathlib.Path(__file__).resolve().parent.parent / 'gym'
 (out / 'index.html').write_text(src)
 sw_js = (out / 'sw.js').read_text()
 (out / 'sw.js').write_text(re.sub(r"const V='[^']*'", f"const V='hitme-{int(time.time())}'", sw_js))
