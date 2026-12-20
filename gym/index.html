@@ -640,6 +640,10 @@ kbswing:"Hinge and swing the kettlebell between your legs, then snap your hips f
 ropes:"Hold a rope end in each hand, knees bent, and make waves by moving your arms up and down quickly.|Stay low; Steady breathing; Short bursts",
 sled:"Lean into the sled handles and drive it forward with short powerful steps.|Body at an angle; Push through the balls of your feet; Steady breathing"
 };
+function exMap(e){const sc={};for(const m in MUS)sc[m]={p:0,s:0,v:e.p.includes(m)?3:e.s.includes(m)?1:0};
+  const tx=(m,o)=>MUS[m][0]+(o.v>=3?': main muscle':o.v?': also works':': not used');
+  return `<div class="card" style="padding:12px;margin:10px 0">${bodyMap(sc,'',tx).replace(/<div class="leg"[\s\S]*$/,'')}
+  <div class="leg" style="justify-content:center"><i style="${bgOf(3)}"></i>Main: ${esc(muscles(e.p))}${e.s.length?`<span style="width:10px"></span><i style="${bgOf(1)}"></i>Also: ${esc(muscles(e.s))}`:''}</div></div>`}
 function howHtml(e){const t=HOW[e.id],P=EXPAT[e.id];if(!t&&!P)return '';const[how,cues]=(t||'|').split('|');
   const q=encodeURIComponent(e.n+' exercise proper form');
   return `<div class="how">${P?`<svg id="howfig" data-p="${P}" viewBox="0 -8 100 104" role="img" aria-label="Animated demo of ${esc(e.n)}"></svg>`:''}
@@ -672,8 +676,8 @@ function hitsOf(ws){const sc={};for(const m in MUS)sc[m]={p:0,s:0};
   for(const m in sc)sc[m].v=sc[m].p+sc[m].s/2;return sc}
 const weekWos=()=>S.wos.filter(w=>(w.end||w.start)>Date.now()-7*DAY);
 function hitTxt(m,o){const t=[];if(o.p)t.push(o.p+(o.p>1?' exercises':' exercise')+' as main muscle');if(o.s)t.push(o.s+' as helper');return MUS[m][0]+': '+(t.length?t.join(', '):'not worked')}
-function bodyMap(sc,note){
-  const fig=side=>{const half=BMS[side].map(([m,d])=>shp(d,`style="${fillOf(sc[m].v)};stroke-width:1.2" data-a="mtap" data-v="${esc(hitTxt(m,sc[m]))}"`)).join('');
+function bodyMap(sc,note,tx){
+  const fig=side=>{const half=BMS[side].map(([m,d])=>shp(d,`style="${fillOf(sc[m].v)};stroke-width:1.2" data-a="mtap" data-v="${esc((tx||hitTxt)(m,sc[m]))}"`)).join('');
     const neu=BMN[side].map(d=>shp(d,'style="fill:var(--bg);stroke:var(--line);stroke-width:1.2"')).join('');
     return `<figure><svg viewBox="34 0 132 424" role="img" aria-label="${side} view muscle map">${neu}<g>${half}</g><g transform="translate(200 0) scale(-1 1)">${neu}${half}</g></svg><figcaption>${side==='front'?'Front':'Back'}</figcaption></figure>`};
   const c=sc.cardio;
@@ -801,6 +805,7 @@ function sheetHtml(){
     const hid=S.prefs.hide.includes(e.id);
     return `<div class="row"><h2 class="grow">${esc(e.n)}</h2><button class="btn sm" data-a="close">Close</button></div>
     ${howHtml(e)}
+    ${exMap(e)}
     <dl class="kv"><dt>Type</dt><dd>${TYPES[e.t]}</dd><dt>Main</dt><dd>${esc(muscles(e.p))}</dd><dt>Also works</dt><dd>${esc(muscles(e.s))||'–'}</dd><dt>Equipment</dt><dd>${esc(e.e)}</dd>
     ${KNEE.includes(e.id)?'<dt>Knee</dt><dd>Knee strength — builds the muscles that support the knee'+(e.id==='legext'?' (use a comfortable, limited range)':'')+'.</dd>':''}
     ${outGentle(e)?'<dt>Note</dt><dd>Left out of suggestions in controlled mode (heavy, spine-loaded or explosive). You can still add it yourself.</dd>':''}
