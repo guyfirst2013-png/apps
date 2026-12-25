@@ -127,7 +127,8 @@ nav button.on::before{content:"";width:28px;height:4px;border-radius:2px;backgro
 
 <script>
 {
-const DAY=864e5,LS='hitme.v1';
+const CFG=window.HITME_CFG||{};
+const DAY=864e5,LS=CFG.key||'hitme.v1';
 const MUS={chest:['Chest','push',1],fdelt:['Front delts','push',.7],sdelt:['Side delts','push',.8],triceps:['Triceps','push',.8],
 lats:['Lats','pull',1],upback:['Upper back','pull',1],rdelt:['Rear delts','pull',.8],traps:['Traps','pull',.7],biceps:['Biceps','pull',.8],forearm:['Forearms','pull',.6],
 quads:['Quads','legs',1],hams:['Hamstrings','legs',1],glutes:['Glutes','legs',1],calves:['Calves','legs',.75],adduct:['Adductors','legs',.65],
@@ -208,6 +209,21 @@ hangleg|Hanging leg raise|o|abs|oblique forearm|Pull-up bar|b
 abwheel|Ab wheel rollout|o|abs|lats lowback|Ab wheel|b
 deadbug|Dead bug|o|abs||Bodyweight|b
 bwsquat|Bodyweight squat|c|quads glutes|adduct hams|No equipment|b
+quadset|Quad sets|i|quads||No equipment|b
+slr|Straight leg raise|i|quads|abs|No equipment|b
+heelslide|Heel slides|i|hams|quads|No equipment|b
+clam|Clamshell|i|glutes||No equipment|b
+minisquat|Mini squat (quarter depth)|i|quads glutes|adduct|No equipment|b
+lowstep|Low step-up (10–15 cm)|i|quads glutes|calves|Low step|b
+calfboth|Calf raise (both legs)|i|calves||No equipment|b
+standcurl|Standing hamstring curl|i|hams||No equipment|b
+stepdown|Forward step-down|i|quads glutes||Step|b
+slrdl|Single-leg RDL (bodyweight)|i|hams glutes|lowback|No equipment|b
+latlunge|Lateral lunge|c|quads glutes adduct|hams|No equipment|b
+sitstand1|Single-leg sit-to-stand|c|quads glutes||Chair|b
+jumpland|Jump and land (both legs)|h|quads glutes|calves|No equipment|b
+lathop|Lateral hops|h|calves quads|glutes|No equipment|b
+slhop|Single-leg hop and stick|h|quads calves|glutes|No equipment|b
 revlunge|Reverse lunge|c|quads glutes|hams adduct|No equipment|b
 bwsplit|Split squat (bodyweight)|c|quads glutes|adduct|No equipment|b
 stairstep|Step-up on a stair or bench|c|quads glutes|calves|Stair or bench|b
@@ -246,14 +262,14 @@ const BASE=RAW.split('\n').map(l=>{const[id,n,t,p,s,e,m]=l.split('|');return{id,
 const WARM=['treadmill','incwalk','bike','rower','elliptical','stair'];
 const HEAVY=['deadlift','squat','frontsq','ohp','shrug'];
 const outGentle=e=>S.prefs.gentle&&(e.t==='h'||HEAVY.includes(e.id));
-const CALI=new Set(['bwsquat','revlunge','bwsplit','stairstep','slglute','bwcalf','inclinepush','diamondpush','pikepush','chairdip','superman','ytw','birddog','crunch','bicycle','lyingleg','jog','brisk','jacks','march','shadowbox','pushup','plank','sideplank','deadbug','gbridge','sideraise','wallsit','slbalance','burpee']);
+const CALI=new Set(['quadset','slr','heelslide','clam','minisquat','lowstep','calfboth','standcurl','stepdown','slrdl','latlunge','sitstand1','jumpland','lathop','slhop','bwsquat','revlunge','bwsplit','stairstep','slglute','bwcalf','inclinepush','diamondpush','pikepush','chairdip','superman','ytw','birddog','crunch','bicycle','lyingleg','jog','brisk','jacks','march','shadowbox','pushup','plank','sideplank','deadbug','gbridge','sideraise','wallsit','slbalance','burpee']);
 const inMode=e=>S.prefs.cali?CALI.has(e.id):!(e.t==='k'&&CALI.has(e.id));
 const KNEE=['bwsquat','revlunge','bwsplit','stairstep','slglute','bwcalf','lunge','bss','apistol','legpress','goblet','stepup','rdl','hipthrust','gbridge','legcurl','seatcurl','legext','abductor','adductor','latwalk','sideraise','tke','wallsit','slbalance','calf','seatcalf'];
 const KNEE_OUT=[];
 const KMUS=['quads','hams','glutes','adduct','calves'];
 const outKnee=e=>S.prefs.knee!==false&&KNEE_OUT.includes(e.id);
 const SOLO=/github\.io$/.test(location.hostname);
-const DEF={freq:3,min:40,cmin:10,gentle:!SOLO,knee:!SOLO,unit:'kg',fav:[],hide:[],custom:[]};
+const DEF={freq:3,min:40,cmin:10,gentle:!SOLO,knee:!SOLO&&!CFG.rehab,...(CFG.rehab?{cali:true,cmin:5,rh:{on:true,date:'',surg:true,graft:'unk',side:'left',earned:1,since:0,focus:60}}:{}),unit:'kg',fav:[],hide:[],custom:[]};
 
 const S={prefs:{...DEF},wos:[],active:null,plan:null,aTs:0,tab:'train',q:'',f:'all',pick:null,rest:null,open:{},sheet:null,form:null,conf:null};
 try{const d=JSON.parse(localStorage.getItem(LS)||'null');if(d){S.prefs={...DEF,...d.prefs};S.wos=d.wos||[];S.active=d.active||null;S.plan=d.plan||null;S.aTs=d.aTs||0;if(d.ui){S.tab=d.ui.tab||'train';S.pick=d.ui.pick||null;S.repl=d.ui.repl||null;S.f=d.ui.f||'all';S.done=d.ui.done||null}}}catch(e){}
@@ -379,13 +395,47 @@ function scoreEx(e,ms,cov,last,ll,first){
 function why(e,ms,cov){let b=e.p[0];for(const m of e.p)if((ms[m].need*(1-(cov[m]||0)))>(ms[b].need*(1-(cov[b]||0))))b=m;
   const o=ms[b];return MUS[b][0]+' · '+(o.p?'last hit '+ago(o.p):'not logged yet')}
 function covOf(items,skip){const c={};items.forEach((x,i)=>{if(i===skip||x.warm)return;const e=EXM[x.id];if(!e)return;e.p.forEach(m=>c[m]=(c[m]||0)+.75);e.s.forEach(m=>c[m]=(c[m]||0)+.25)});return c}
+/* ---------- ACL rehab mode ---------- */
+// Stage gate per exercise (1–5). Anything not listed loads the knee little and is allowed from stage 1.
+const RPH={quadset:1,slr:1,heelslide:1,clam:1,gbridge:1,sideraise:1,brisk:1,calfboth:2,minisquat:2,lowstep:2,standcurl:2,wallsit:2,tke:2,latwalk:2,slbalance:2,
+ hipthrust:2,abductor:2,adductor:2,legpress:2,calf:2,seatcalf:2,bike:2,incwalk:2,march:2,
+ bwsquat:3,bwsplit:3,stepdown:3,slrdl:3,slglute:3,bwcalf:3,stairstep:3,stepup:3,goblet:3,rdl:3,legcurl:3,seatcurl:3,stair:3,elliptical:3,rower:3,shadowbox:3,ropes:3,
+ revlunge:4,lunge:4,bss:4,latlunge:4,sitstand1:4,legext:4,squat:4,frontsq:4,hack:4,deadlift:4,jog:4,treadmill:4,sled:4,bikeint:4,rowsprint:4,
+ apistol:5,jumpland:5,lathop:5,slhop:5,burpee:5,jacks:5,kbswing:5};
+const RK=new Set(['quadset','slr','heelslide','clam','gbridge','sideraise','calfboth','minisquat','lowstep','standcurl','wallsit','tke','latwalk','slbalance','hipthrust','abductor','adductor','legpress','calf','seatcalf',
+ 'bwsquat','bwsplit','stepdown','slrdl','slglute','bwcalf','stairstep','stepup','goblet','rdl','legcurl','seatcurl','revlunge','lunge','bss','latlunge','sitstand1','legext','squat','frontsq','hack','apistol','jumpland','lathop','slhop']);
+const HSX=['standcurl','legcurl','seatcurl','slrdl','rdl','deadlift'];
+const RHN=['','Wake the knee up','Get moving','Build strength','Single-leg strength','Spring & sport prep'];
+const RHW=[0,0,2,6,12,20];
+const RH=()=>!!(S.prefs.rh&&S.prefs.rh.on);
+const rhWeeks=()=>{const d=S.prefs.rh&&S.prefs.rh.date;if(!d)return 0;const t=new Date(d+'T00:00:00').getTime();return Math.max(0,(sod(Date.now())-t)/(7*DAY))};
+const rhTime=()=>{const w=rhWeeks();return w<2?1:w<6?2:w<12?3:w<20?4:5};
+let SORE=false;
+const rhPhase=()=>Math.max(1,Math.min(rhTime(),(S.prefs.rh&&S.prefs.rh.earned)||1)-(SORE?1:0));
+const rhOK=e=>{if(!RH())return true;const ph=rhPhase(),m=RPH[e.id]||1;if(m>ph)return false;const g=S.prefs.rh.graft;
+  if(S.prefs.rh.surg&&(g==='hs'||g==='unk')&&HSX.includes(e.id)&&rhWeeks()<8)return false;return true};
+const rhSess=()=>{const since=(S.prefs.rh&&S.prefs.rh.since)||0;return S.wos.filter(w=>(w.end||w.start)>since&&w.ex.some(x=>RK.has(x.id)&&x.sets.some(s=>s.k!=='w'))).length};
+function rhCheck(){if(!RH()||!S.prefs.rh.date)return;const rh=S.prefs.rh;if(rhSess()>=6&&rh.earned<rhTime()&&rh.earned<5){rh.earned++;rh.since=Date.now();savePrefs();toast('Unlocked stage '+rh.earned+': '+RHN[rh.earned])}}
+function rhKnee(items,kb,last,ll,n){const ph=rhPhase();let used=0;const picked=[];
+  const c=EX.filter(e=>RK.has(e.id)&&rhOK(e)&&inMode(e)&&!S.prefs.hide.includes(e.id));
+  for(let k=0;k<8;k++){let best=null,bs=0;
+    for(const e of c){if(items.some(x=>x.id===e.id))continue;const m=RPH[e.id]||1;let s=m===ph?1.8:m===ph-1?1.2:.8;
+      const d=last[e.id]?(Date.now()-last[e.id])/DAY:null;s*=ll.has(e.id)?.15:d==null?.9:Math.min(1,.45+d/8);if(isFav(e.id))s*=1.4;
+      if(picked.some(p=>p.p[0]===e.p[0]))s*=.45;s*=.8+Math.random()*.4;if(s>bs){bs=s;best=e}}
+    if(!best)break;const sets=fitN(best,startSets(best),n),est=estMin(best,sets);
+    if(picked.length>=2&&used+est>kb*1.08)break;
+    items.push({id:best.id,sets,why:'Knee rehab · stage '+ph+(RPH[best.id]===ph?' (new for this stage)':'')});picked.push(best);used+=est;if(used>=kb&&picked.length>=2)break}
+  return used}
+
 const MODES_I={soft:{t:.7,c:.6,n:2,cf:.7,name:'Soft'},normal:{t:1,c:1,n:0,cf:1,name:''},night:{t:1.5,c:1,n:4,cf:1.25,fin:8,name:'Nightmare'}};
 const fitN=(e,sets,n)=>{if(!n||e.m==='d'||!sets.length)return sets;const o=sets.slice(0,n);while(o.length<n)o.push({...o[o.length-1],done:false});return o};
 function buildPlan(mode){
   mode=MODES_I[mode]?mode:'normal';const I=MODES_I[mode];CF=I.cf;
   PREV=prevIds();const ms=mState(),last=exLast(),ll=lastIds(),cm=Math.max(5,Math.round((S.prefs.cmin||10)*I.c)),budget=Math.round(S.prefs.min*I.t)-cm-1-(I.fin?I.fin+1:0);
   const items=[];let used=0,cardio=false,cov={};
-  const pool=EX.filter(e=>!S.prefs.hide.includes(e.id)&&e.t!=='k'&&inMode(e)&&!outGentle(e)&&!outKnee(e));
+  const rh=RH()&&S.prefs.rh.date;
+  const pool=EX.filter(e=>!S.prefs.hide.includes(e.id)&&e.t!=='k'&&inMode(e)&&!outGentle(e)&&!outKnee(e)&&rhOK(e)&&!(rh&&RK.has(e.id)));
+  if(rh){used+=rhKnee(items,Math.round(budget*(S.prefs.rh.focus||60)/100),last,ll,I.n);cov=covOf(items)}
   for(let k=0;k<12;k++){
     let best=null,bs=0;
     for(const e of pool){if(items.some(x=>x.id===e.id))continue;const cd=e.t==='h';if(cd&&cardio)continue;
@@ -395,7 +445,7 @@ function buildPlan(mode){
     items.push({id:best.e.id,sets:best.sets,why:why(best.e,ms,cov)});used+=best.est;
     if(best.e.t==='k'||best.e.t==='h')cardio=true;cov=covOf(items);
   }
-  if(S.prefs.knee!==false&&!items.some(x=>KNEE.includes(x.id))){
+  if(!rh&&S.prefs.knee!==false&&!items.some(x=>KNEE.includes(x.id))){
     const kc=pool.filter(e=>KNEE.includes(e.id)&&!items.some(x=>x.id===e.id));
     const kms={...ms};KMUS.forEach(m=>kms[m]={...ms[m],need:Math.max(ms[m].need,.6)*(ms[m].rec?.5:1)});
     let kb=null,ks=-1;for(const e of kc){const s=scoreEx(e,kms,cov,last,ll,false)+.001;if(s>ks){ks=s;kb=e}}
@@ -403,9 +453,9 @@ function buildPlan(mode){
       while(items.length&&used+est>budget*1.06){let wi=-1,wv=1e9;items.forEach((x,i)=>{const v=scoreEx(EXM[x.id],ms,covOf(items,i),last,new Set(),false)/(1);if(v<wv){wv=v;wi=i}});const rm=items.splice(wi,1)[0];used-=estMin(EXM[rm.id],rm.sets)}
       const km=kb.p.find(m=>KMUS.includes(m))||kb.p[0];
       items.push({id:kb.id,sets,why:'Knee support · '+MUS[km][0]+(ms[km].p?' last hit '+ago(ms[km].p):' not logged yet')});used+=est}}
-  items.forEach(x=>{if(S.prefs.knee!==false&&KNEE.includes(x.id)&&!/^Knee/.test(x.why))x.why='Knee support · '+x.why});
-  const ord={c:0,h:1,i:2,o:3,k:4};items.sort((a,b)=>ord[EXM[a.id].t]-ord[EXM[b.id].t]);
-  const kall=EX.filter(e=>e.t==='k'&&inMode(e)&&!S.prefs.hide.includes(e.id));
+  items.forEach(x=>{if(!rh&&S.prefs.knee!==false&&KNEE.includes(x.id)&&!/^Knee/.test(x.why))x.why='Knee support · '+x.why});
+  const ord={c:0,h:1,i:2,o:3,k:4};items.sort((a,b)=>(rh?(RK.has(b.id)-RK.has(a.id)):0)||ord[EXM[a.id].t]-ord[EXM[b.id].t]);
+  const kall=EX.filter(e=>e.t==='k'&&inMode(e)&&rhOK(e)&&!S.prefs.hide.includes(e.id));
   const cs=kall.filter(e=>!ll.has(e.id)).sort((a,b)=>(last[a.id]||0)-(last[b.id]||0));
   const w=(cs.length?cs:kall)[Math.floor(Math.random()*Math.min(2,cs.length||kall.length||1))];
   if(w)items.unshift({id:w.id,warm:true,sets:[{a:cm,b:'',done:false}],why:'Opening cardio · '+(last[w.id]?'last used '+ago(last[w.id]):'new for you')});
@@ -417,7 +467,7 @@ function swap(i){
   const p=S.plan,cur=p.items[i],e=EXM[cur.id];
   cur.tried=(cur.tried||[]).concat(cur.id);
   PREV=prevIds();const ms=mState(),last=exLast(),ll=lastIds(),cov=covOf(p.items,i);
-  let c=EX.filter(x=>!S.prefs.hide.includes(x.id)&&inMode(x)&&!outGentle(x)&&!outKnee(x)&&!p.items.some(y=>y.id===x.id)&&!cur.tried.includes(x.id));
+  let c=EX.filter(x=>!S.prefs.hide.includes(x.id)&&inMode(x)&&rhOK(x)&&(!RH()||RK.has(x.id)===RK.has(cur.id)||cur.warm)&&!outGentle(x)&&!outKnee(x)&&!p.items.some(y=>y.id===x.id)&&!cur.tried.includes(x.id));
   c=cur.warm?c.filter(x=>x.t==='k'):c.filter(x=>x.p.some(m=>e.p.includes(m)));
   if(!c.length){cur.tried=[cur.id];toast('No more alternatives — starting over');return}
   let best=c[0],bs=-1;for(const x of c){const s=cur.warm?Math.random():scoreEx(x,ms,cov,last,ll,false)+.001;if(s>bs){bs=s;best=x}}
@@ -484,7 +534,14 @@ const PAT={
  bike:{A:{h:[60,17],s:[56,26],p:[44,52],a:[[64,34,72,40]],l:[[60,58,56,76,62,78]]},B:{h:[60,17],s:[56,26],p:[44,52],a:[[64,34,72,40]],l:[[56,66,50,84,56,86]]},props:{bikef:1}},
  rower:{A:{h:[62,50],s:[56,58],p:[40,82],a:[[66,66,76,70]],l:[[54,66,64,84,68,82]]},B:{h:[30,52],s:[34,60],p:[40,82],a:[[30,70,42,72]],l:[[58,82,76,84,80,80]]},props:{rail:1}},
  burpee:{A:{...STAND},B:{h:[82,64],s:[74,68],p:[46,76],a:[[74,79,74,90]],l:[[30,82,14,88,12,91]]}},
- box:{A:{...STAND,a:[[58,34,62,26],[46,34,52,28]]},B:{...STAND,a:[[66,27,80,25],[46,34,52,28]]}}
+ box:{A:{...STAND,a:[[58,34,62,26],[46,34,52,28]]},B:{...STAND,a:[[66,27,80,25],[46,34,52,28]]}},
+ quadset:{A:{h:[20,86],s:[28,86],p:[52,86],a:[[36,90,44,90]],l:[[68,82,84,85,88,81]]},B:{h:[20,86],s:[28,86],p:[52,86],a:[[36,90,44,90]],l:[[68,86,85,87,89,83]]}},
+ slr:{A:{h:[20,86],s:[28,86],p:[52,86],a:[[36,90,44,90]],l:[[68,86,85,87,89,83],[62,74,72,88,77,90]]},B:{h:[20,86],s:[28,86],p:[52,86],a:[[36,90,44,90]],l:[[66,76,80,66,82,62],[62,74,72,88,77,90]]}},
+ heelslide:{A:{h:[20,86],s:[28,86],p:[52,86],a:[[36,90,44,90]],l:[[68,86,85,87,89,83]]},B:{h:[20,86],s:[28,86],p:[52,86],a:[[36,90,44,90]],l:[[62,70,72,88,77,90]]}},
+ clam:{A:{h:[16,82],s:[24,84],p:[48,86],a:[[30,78,36,84]],l:[[62,80,72,88,76,88],[62,82,72,88,76,88]]},B:{h:[16,82],s:[24,84],p:[48,86],a:[[30,78,36,84]],l:[[62,80,72,88,76,88],[58,70,72,88,76,88]]}},
+ minisquat:{A:{...STAND,a:[[60,28,70,28]]},B:{h:[56,22],s:[53,32],p:[44,58],a:[[62,36,72,36]],l:[[56,72,50,90,57,91]]}},
+ standcurl:{A:{...STAND,a:[[60,34,68,40]],l:[[50,71,50,90,57,91],[50,71,51,90,58,91]]},B:{...STAND,a:[[60,34,68,40]],l:[[50,71,50,90,57,91],[50,71,38,80,36,76]]}},
+ hop:{A:{h:[56,22],s:[53,32],p:[44,58],a:[[48,42,44,52]],l:[[56,72,50,90,57,91]]},B:{h:[52,4],s:[50,15],p:[50,43],a:[[58,20,64,10]],l:[[50,62,50,81,56,83]]}}
 };
 const EXPAT={bench:'bench',dbbench:'bench',incdb:'incline',machpress:'bench',pushup:'push',inclinepush:'push',diamondpush:'push',pikepush:'pike',dips:'dip',adips:'dip',banddips:'dip',chairdip:'dip',
  cablefly:'fly',pecdeck:'fly',ohp:'press',dbsp:'press',latraise:'latraise',cablelat:'latraise',frontraise:'frontraise',revfly:'revfly',ytw:'revfly',facepull:'facepull',shrug:'shrug',
@@ -495,6 +552,7 @@ const EXPAT={bench:'bench',dbbench:'bench',incdb:'incline',machpress:'bench',pus
  latwalk:'abduct',abductor:'abduct',adductor:'abduct',sideraise:'sidelie',tke:'tke',wallsit:'wallsit',slbalance:'balance',plank:'plank',sideplank:'plank',
  cablecrunch:'crunch',abcrunch:'crunch',crunch:'crunch',bicycle:'crunch',rotary:'twist',russian:'twist',pallof:'pallof',hangleg:'hangleg',lyingleg:'legraise',abwheel:'abwheel',deadbug:'deadbug',
  birddog:'birddog',superman:'superman',jog:'run',brisk:'run',treadmill:'run',incwalk:'run',stair:'march',elliptical:'run',sled:'run',jacks:'jacks',march:'march',shadowbox:'box',ropes:'box',
+ quadset:'quadset',slr:'slr',heelslide:'heelslide',clam:'clam',minisquat:'minisquat',lowstep:'stepup',calfboth:'calf',standcurl:'standcurl',stepdown:'stepup',slrdl:'hinge',latlunge:'lunge',sitstand1:'squat',jumpland:'hop',lathop:'hop',slhop:'hop',
  bike:'bike',bikeint:'bike',rower:'rower',rowsprint:'rower',burpee:'burpee',kbswing:'swing'};
 const norm=q=>({h:q.h,s:q.s,p:q.p,a:q.a.map(x=>x.length===4?[q.s[0],q.s[1],...x]:x),l:q.l.map(x=>x.length===6?[q.p[0],q.p[1],...x]:x)});
 const flat=q=>[...q.h,...q.s,...q.p,...q.a.flat(),...q.l.flat()];
@@ -638,6 +696,21 @@ rowsprint:"Alternate short hard rowing bursts with easy strokes.|Good form first
 burpee:"From standing, squat and put hands down, step or jump to a plank, come back, and stand or jump.|Step instead of jump for low impact; Keep core tight; Steady rhythm",
 kbswing:"Hinge and swing the kettlebell between your legs, then snap your hips forward to swing it to chest height.|Hips do the work, not arms; Back flat; Squeeze glutes at the top",
 ropes:"Hold a rope end in each hand, knees bent, and make waves by moving your arms up and down quickly.|Stay low; Steady breathing; Short bursts",
+quadset:"Sit or lie with the leg straight. Tighten the thigh to push the back of the knee down into the floor, hold 5 seconds, relax. That's one rep.|Kneecap should slide up as you tighten; Hold 5 s each; Do these every day early on",
+slr:"Lie on your back, other knee bent. Tighten the thigh of the straight leg first, then lift it to the height of the other knee, and lower slowly.|Lock the knee straight before lifting; No sag at the knee; Slow down",
+heelslide:"Lie on your back with legs straight. Slide the heel toward your bottom to bend the knee as far as is comfortable, then slide it back to straight.|Use a towel under the heel to glide; Aim for a little more bend each week; Straighten fully at the end",
+clam:"Lie on your side, knees bent, feet together. Keeping feet touching, lift the top knee, then lower slowly.|Don't roll back; Feel it in the side of the hip; Add a band later",
+minisquat:"Stand holding a counter if needed. Bend both knees a little — about a quarter squat — then stand back up.|Weight even on both legs; Knees over toes; Small, controlled range",
+lowstep:"Stand facing a low step (10–15 cm). Step up with the injured leg, straighten fully on top, then step down slowly.|Lead with the injured leg; Knee stays in line with toes; Hold a rail if needed",
+calfboth:"Stand on both feet, holding a wall. Rise onto your toes, pause, then lower slowly.|Even weight on both feet; Slow lowering; Progress to one leg in stage 3",
+standcurl:"Stand holding a chair. Bend the knee to bring the heel up behind you, then lower slowly.|Thighs stay side by side; No weight added early; Slow and controlled",
+stepdown:"Stand on a step on the injured leg. Slowly lower the other heel to tap the floor in front, then straighten back up.|Knee tracks over the second toe — don't let it cave in; Hips level; The lowering is the exercise",
+slrdl:"Stand on the injured leg, slight knee bend. Hinge forward with a flat back as the other leg goes back, then stand tall.|Hips stay square; Touch a wall for balance; Feel the back of the thigh",
+latlunge:"Step wide to one side and sit back into that hip with the knee bent, other leg straight. Push back to standing.|Knee over toes; Chest up; Go only as deep as feels good",
+sitstand1:"Sit on a chair, injured foot flat, other foot lifted. Stand up on one leg, then sit down slowly.|Use a higher chair to make it easier; Knee in line with toes; Control the sit-down",
+jumpland:"Small jump straight up on both legs and land softly with knees bent, then reset.|Land quietly on the balls of your feet; Knees stay over toes, never caving in; Only when your physio clears jumping",
+lathop:"Hop side to side over a line on both feet, then progress to one foot.|Small, quick hops; Soft landings; Stop if the knee feels unsteady",
+slhop:"Hop forward a short distance on one leg and land, holding the landing for 2 seconds.|Stick the landing; Knee over toes; Start very small",
 sled:"Lean into the sled handles and drive it forward with short powerful steps.|Body at an angle; Push through the balls of your feet; Steady breathing"
 };
 function exMap(e){const sc={};for(const m in MUS)sc[m]={p:0,s:0,v:e.p.includes(m)?3:e.s.includes(m)?1:0};
@@ -703,12 +776,26 @@ function vDone(){const w=S.wos.find(x=>x.id===S.done);if(!w){S.done=null;return 
   <div class="card"><p class="sm" style="margin:0"><b>Worked:</b> ${top.map(m=>MUS[m][0]).join(', ')||'—'}</p></div>
   <button class="btn pri" style="width:100%" data-a="donex">Done</button>`}
 
+function rhCard(){const rh=S.prefs.rh;
+  if(!rh.date)return `<div class="card" style="border:2px solid var(--core)"><h3 style="font-size:24px">Knee rehab</h3><p style="margin:6px 0 10px">Tell me when you hurt the knee (or had surgery) and whether you've been doing exercises. Hit me then builds every workout around the right stage for you.</p><button class="btn pri" data-a="rhset">Set up my knee plan</button></div>`;
+  const ph=rhPhase(),tp=rhTime(),w=Math.floor(rhWeeks()),n=rhSess(),f=rh.focus||60;
+  const next=ph>=5?'Final stage — keep going 2–3× a week':(rh.earned<tp?`${Math.min(n,6)} of 6 knee workouts to unlock stage ${rh.earned+1}`:`Stage ${tp+1} opens at week ${RHW[tp+1]}${n<6?` · ${Math.min(n,6)} of 6 knee workouts done`:''}`);
+  return `<div class="card" style="border:2px solid var(--core)"><div class="row"><div class="grow"><div class="mute sm">Knee rehab · week ${w} after ${rh.surg?'surgery':'injury'} · ${rh.side} knee</div>
+  <h3 style="font-size:26px;margin-top:2px">Stage ${ph}: ${RHN[ph]}</h3></div><button class="btn sm" data-a="rhset">Edit</button></div>
+  <div class="bar" style="margin:10px 0 4px"><i style="background:var(--core);width:${ph>=5?100:rh.earned<tp?Math.round(Math.min(n,6)/6*100):Math.round(Math.min(1,(rhWeeks()-RHW[tp])/(RHW[tp+1]-RHW[tp]))*100)}%"></i></div>
+  <div class="mute sm">${next}</div>
+  <label class="sm" for="rhf" style="display:block;margin-top:12px"><b id="rhfl">Knee ${f}% · rest of body ${100-f}%</b></label>
+  <input id="rhf" type="range" min="30" max="90" step="10" value="${f}" style="padding:0;background:none;border:0">
+  <div class="row" style="margin-top:6px"><span class="grow sm">Knee sore or swollen today?</span><button class="chip ${SORE?'on':''}" data-a="rhsore">${SORE?'Yes — going easier':'No'}</button></div>
+  <p class="mute sm" style="margin:8px 0 0">Not a substitute for a physio. Stop and get it checked if you feel sharp pain, new swelling, or the knee gives way.</p></div>`}
+
 function vHome(){
   const ms=mState(),last=S.wos[S.wos.length-1],n7=S.wos.filter(w=>w.start>Date.now()-7*DAY).length,wk=hitsOf(weekWos());
   const low=Object.keys(MUS).filter(m=>m!=='cardio').sort((a,b)=>wk[a].v-wk[b].v||ms[b].need-ms[a].need).slice(0,5);
   const cali=!!S.prefs.cali;
   return `${dualMap(['Last workout'+(last?' · '+ago(last.end||last.start):''),hitsOf(last?[last]:[])],['This week',wk])}
   <p class="sm" style="margin:-4px 2px 0"><b>Least worked this week:</b> ${low.map(m=>MUS[m][0]+(wk[m].v?'':' (none)')).join(', ')}</p>
+  ${RH()?rhCard():''}
   <section class="hero" style="padding-top:18px">
   <div class="seg" role="group" aria-label="Where you train"><button class="${cali?'':'on'}" data-a="cali" data-v="0">Gym</button><button class="${cali?'on':''}" data-a="cali" data-v="1">Calisthenics</button></div>
   <button class="plate" data-a="hit" data-v="normal" aria-label="Hit me: build today's workout"><b>Hit me</b><small>${S.prefs.min} min${cali?' · no equipment':''}</small></button>
@@ -816,6 +903,16 @@ function sheetHtml(){
     ${e.id.startsWith('u_')?`<button class="btn" data-a="cdel" data-v="${esc(e.id)}">${S.conf==='c'+e.id?'Tap again to delete':'Delete'}</button>`:''}</div>`}
   if(k==='rest'){const e=EXM[S.sheet.id];return `<div class="row"><h2 class="grow">Rest timer</h2><button class="btn sm" data-a="close">Close</button></div>
     <p class="mute">${esc(e.n)} — counts down after each ticked set, then beeps and buzzes when it's time for the next one. Saved for this exercise from now on.</p><div class="row" style="gap:6px">${restChips(e.id)}</div>`}
+  if(k==='rehab'){const rh=S.prefs.rh||{};const o=(v,t,cur)=>`<option value="${v}" ${cur===v?'selected':''}>${t}</option>`;
+    return `<div class="row"><h2 class="grow">Knee plan</h2><button class="btn sm" data-a="close">Close</button></div>
+    <p class="mute sm">Rehab after an ACL tear goes in stages. Each stage unlocks only when enough time has passed <b>and</b> you've done the work — 6 knee workouts per stage — so you never jump ahead just because the calendar did.</p>
+    <label class="sm" for="rhd">Date of the injury, or of the surgery if you had one</label><input id="rhd" type="date" value="${esc(rh.date||'')}" max="${new Date().toLocaleDateString('en-CA')}">
+    <div class="row" style="margin-top:10px"><div class="grow"><label class="sm" for="rhs">Surgery?</label><select id="rhs">${o('1','Yes, ACL reconstruction',rh.surg===false?'0':'1')}${o('0','No surgery',rh.surg===false?'0':'1')}</select></div>
+    <div class="grow"><label class="sm" for="rhside">Which knee</label><select id="rhside">${o('left','Left',rh.side||'left')}${o('right','Right',rh.side||'left')}</select></div></div>
+    <label class="sm" for="rhg" style="display:block;margin-top:10px">Graft (if you had surgery)</label><select id="rhg">${o('pt','Patellar tendon (front of the knee)',rh.graft)}${o('hs','Hamstring (back of the thigh)',rh.graft)}${o('other','Other / donor',rh.graft)}${o('unk',"Don't know",rh.graft||'unk')}</select>
+    <label class="sm" for="rhp" style="display:block;margin-top:10px">Knee exercises so far</label><select id="rhp">${o('0','None yet',rh.date?'keep':'0')}${o('1','Some, on and off',rh.date?'keep':'0')}${o('2','Regularly, with a physio',rh.date?'keep':'0')}${rh.date?o('keep','Keep my current stage ('+(rh.earned||1)+')','keep'):''}</select>
+    <button class="btn pri" style="width:100%;margin-top:16px" data-a="rhsave">Save</button>
+    <p class="mute sm" style="margin-top:10px">Stages: 1 wake the knee up (0–2 wks) · 2 get moving (2–6) · 3 build strength (6–12) · 4 single-leg strength (3–5 months, running from week 12) · 5 jumping and sport prep (5+ months). With a hamstring graft, hamstring curls wait until week 8. Your physio's advice comes first.</p>`}
   if(k==='settings'){const p=S.prefs;
     return `<div class="row"><h2 class="grow">Settings</h2><button class="btn sm" data-a="close">Done</button></div>
     <p class="mute sm">Hit me spreads your whole body over the week based on how often you go.</p>
@@ -856,7 +953,7 @@ let cT;const confirm2=(key,fn)=>{if(S.conf===key){S.conf=null;fn()}else{S.conf=k
 const top=()=>window.scrollTo(0,0);
 const ACT={
   tab:v=>{S.tab=v;if(v!=='lib'){S.pick=null;S.repl=null}top()},
-  hit:v=>{S.plan=buildPlan(v||(S.plan&&S.plan.mode)||'normal');saveActive();top()},
+  hit:v=>{if(RH()&&!S.prefs.rh.date){S.sheet={k:'rehab'};toast('First tell me about the knee');return}S.plan=buildPlan(v||(S.plan&&S.plan.mode)||'normal');saveActive();top()},
   cali:v=>{S.prefs.cali=v==='1';savePrefs()},
   settings:()=>S.sheet={k:'settings'},
   close:()=>{S.sheet=null},
@@ -887,6 +984,11 @@ const ACT={
   testbeep:()=>{unlock();setTimeout(beep,30);return 'noop'},
   bgbeep:()=>{S.prefs.bg=S.prefs.bg!==true;savePrefs()},
   bkexp:()=>{try{const blob=new Blob([JSON.stringify({app:'hitme',v:1,at:Date.now(),prefs:S.prefs,wos:S.wos},null,1)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='hitme-backup-'+new Date().toLocaleDateString('en-CA')+'.json';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);toast('Backup saved')}catch(e){toast('Could not save the backup')}return 'noop'},
+  rhset:()=>{S.sheet={k:'rehab'}},
+  rhsore:()=>{SORE=!SORE},
+  rhsave:()=>{const d=$('#rhd').value;if(!d)return toast('Pick the date first');const rh={...(S.prefs.rh||{}),on:true,date:d,surg:$('#rhs').value==='1',side:$('#rhside').value,graft:$('#rhg').value};
+    S.prefs.rh=rh;const tp=rhTime(),pv=$('#rhp').value;if(pv!=='keep'){rh.earned=pv==='2'?tp:pv==='1'?Math.min(2,tp):1;rh.since=Date.now()}rh.earned=Math.min(rh.earned||1,5);
+    savePrefs();S.sheet=null;toast('Knee plan saved · stage '+rhPhase())},
   sound:()=>{S.prefs.sound=S.prefs.sound===false;savePrefs()},
   stype:v=>{const[i,j]=v.split('.').map(Number),s=S.active.items[i].sets[j];if(s.k==='w')delete s.k;else s.k='w';saveActive()},
   addset:v=>{const x=S.active.items[+v],l=x.sets[x.sets.length-1]||{a:'',b:''};x.sets.push({a:l.a,b:l.b,...(l.c?{c:l.c}:{}),done:false});saveActive()},
@@ -895,7 +997,7 @@ const ACT={
   finish:()=>{const A=S.active;trackStop();wake(false);
     const ex=A.items.map(x=>({id:x.id,n:(EXM[x.id]||{}).n,warm:!!x.warm,sets:x.sets.filter(s=>s.done).map(s=>({a:s.a,b:s.b,...(s.c?{c:s.c}:{}),...(s.k?{k:s.k}:{})}))})).filter(x=>x.sets.length);
     if(!ex.length)return toast('Tick at least one set as done first');
-    saveWo({id:A.id,start:A.start,end:Date.now(),ex});S.active=null;S.rest=null;saveActive();S.done=A.id;S.tab='train';top()},
+    saveWo({id:A.id,start:A.start,end:Date.now(),ex});S.active=null;S.rest=null;saveActive();S.done=A.id;S.tab='train';rhCheck();top()},
   donex:()=>{S.done=null;top()},
   mtap:v=>{toast(v);return 'noop'},
   rest15:()=>{if(S.rest){S.rest.end=Math.max(S.rest.end,Date.now())+15000;S.rest.buzz=0;trackStart()}tick();return 'noop'},
@@ -925,6 +1027,7 @@ document.addEventListener('input',ev=>{
   if(t.dataset.f&&S.active){const s=S.active.items[+t.dataset.i].sets[+t.dataset.j];s[t.dataset.f]=t.value.slice(0,8);saveActive()}
   else if(t.id==='q'){S.q=t.value;$('#liblist').innerHTML=libList()}
   else if(t.id==='mins'){$('#minsL').textContent=t.value+' min'}
+  else if(t.id==='rhf'){$('#rhfl').textContent='Knee '+t.value+'% · rest of body '+(100-t.value)+'%'}
   else if(t.id==='fn'&&S.form)S.form.n=t.value;
 });
 document.addEventListener('change',ev=>{const t=ev.target;
@@ -932,6 +1035,7 @@ document.addEventListener('change',ev=>{const t=ev.target;
     const have=new Set(S.wos.map(w=>w.id));let n=0;d.wos.forEach(w=>{if(w&&w.id&&!have.has(w.id)){S.wos.push(w);n++}});sortW();
     if(d.prefs)S.prefs={...DEF,...d.prefs};rebuild();lsSave();toast('Restored '+n+' workout'+(n===1?'':'s'));S.sheet=null;render()}).catch(()=>toast('That file isn\'t a Hit me backup'));t.value='';return}
   if(t.id==='mins'){S.prefs.min=+t.value;savePrefs();render()}
+  else if(t.id==='rhf'){S.prefs.rh.focus=+t.value;savePrefs()}
   else if(t.id==='ft'&&S.form)S.form.t=t.value;else if(t.id==='fmd'&&S.form)S.form.m=t.value});
 
 function tick(){

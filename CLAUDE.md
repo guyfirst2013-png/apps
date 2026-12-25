@@ -17,3 +17,12 @@ The full Hit me app, served directly from GitHub Pages and installable on any ph
 - The page detects github.io (`SOLO`): data stays on the phone (localStorage, persistent-storage requested),
   defaults have controlled training and knee support OFF, Settings shows Backup save/restore.
 - After changing the artifact, rebuild and push so the standalone copy gets the same features.
+
+## knee/ — Hit me · Knee (ACL rehab version for a friend)
+
+Same app built with `window.HITME_CFG={rehab:true,key:"hitme.knee.v1"}`:
+`python3 tools/build_hitme_app.py /path/to/index.html knee '{"rehab":true,"key":"hitme.knee.v1"}'`
+- Calisthenics by default (Gym toggle still there), own storage key so it never mixes with gym/ on the same phone.
+- Knee plan: injury/surgery date, graft, prior exercise → stage 1–5. A stage unlocks only when time allows AND 6 knee workouts were done in the current stage.
+- Knee vs rest-of-body slider; "knee sore today" drops one stage for that workout. Hamstring/unknown graft: hamstring curls/RDL wait until week 8.
+- Rebuild both gym/ and knee/ after changing the artifact.
