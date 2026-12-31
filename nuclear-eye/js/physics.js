@@ -137,9 +137,13 @@
     const R = Math.max(fb, fb + (rc - fb) * Math.pow(k, 1.25));
     const H = lerp(fb, Math.min(R * 0.72, top * 0.24), morph);
     const z = h + (top * 0.78 - h) * k;
+    // Dust stem: a ground burst is joined from the start, a low air burst catches up, a high one stays a short thin ribbon
+    const sc = h / Math.cbrt(W), sm = (a, b) => { const x = clamp((sc - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+    const reach = lerp(1.08, 0.42, sm(260, 700)), lag = lerp(0.4, 9, sm(20, 500)) * Math.cbrt(W) / 3;
+    const joined = h < 54.9 * Math.pow(W, 0.4) ? 1.08 : reach * (t <= 0 ? 0 : 1 - Math.exp(-t / lag));
     return { k, tau, fb, morph, R, H, z, topNow: z + H, topFinal: top, rFinal: rc,
-      stemTop: z * clamp((k * 5), 0, 1), stemR: R * 0.12 + fb * 0.3,
-      stemStrength: clamp(1 - (h / Math.cbrt(W) - 300) / 600, 0.12, 1),
+      stemTop: z * Math.min(1, joined), joins: reach > 0.95, stemR: (R * 0.12 + fb * 0.3) * lerp(1, 0.55, sm(260, 700)),
+      stemStrength: clamp(1 - (sc - 260) / 520, 0.22, 1),
       cool: 60 * Math.pow(W / 1000, 0.4), fade: Math.exp(-Math.max(0, t - 1500) / 1500) };
   }
 

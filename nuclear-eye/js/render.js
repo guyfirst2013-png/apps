@@ -13,27 +13,30 @@
   uniform vec4 st;       // morph, heat, roll, fade
   uniform vec4 fx;       // flash, glow, shock radius, shock strength
   uniform vec3 sun; uniform vec2 day; // light level, warmth
-  uniform float rotoOn, seed; uniform float px;
+  uniform float rotoOn, seed, film, floorZ; // floorZ: how far the dust continues below the horizon, behind the foreground
   float n3(vec3 p){ return texture(N,p).r; }
   float dens(vec3 p, bool fine){
     float r=length(p.xy), dcap=-1., R=cap.x, H=cap.y, cz=p.z-cap.z;
     vec2 dir = r>1e-5 ? p.xy/r : vec2(1.,0.);
     if(r<R*1.35 && abs(cz)<H*1.5){
-      float e=length(vec2(r/R, cz/(cz>0.?H:H*.62)));
+      float e=length(vec2(r/R, cz/(cz>0.?H:mix(H,H*.62,st.x))));
       float r0=R*.6; float to=length(vec2((r-r0)/(R*.42), cz/(H*.8)));
       float dome=length(vec2(r/(R*.93),(cz+H*.12)/(H*1.08)));
       if(cz<-.12*H) dome+=(-.12*H-cz)/H*3.2;
       float s=mix(e,min(to,dome),st.x);
+      // tail: the updraft still feeding the cloud from below
+      float dn=-cz/H; if(dn>.3){ float rt=R*.34*max(0.,1.-(dn-.3)/1.15); s=min(s, mix(9., r/max(rt,.001)*.8+.12, st.x)); }
       float w=st.z, c=cos(w), sn=sin(w);
       vec2 q=vec2(r-r0,cz); q=vec2(c*q.x+sn*q.y,-sn*q.x+c*q.y);
       vec3 u=vec3(dir*(mix(r,r0+q.x,st.x)),mix(cz,q.y,st.x))/R;
       float k=n3(u*.42+seed)*.62;
       if(fine) k+=n3(u*1.25+seed*2.)*.3+n3(u*3.4)*.13; else k+=.215;
       dcap=(1.-s)+(k-.5)*mix(.35,1.5,st.x)-smoothstep(1.02,1.3,s)*.9*st.x;
+      dcap*=1.25;
     }
     float ds=-1.;
     if(stem.z>.01 && p.z<stem.y){
-      float g=p.z/max(cap.z,.001);
+      float g=max(p.z,0.)/max(cap.z,.001);
       float rs=stem.x*(1.+1.1*exp(-g*11.)+1.3*smoothstep(.55,1.05,g));
       vec3 u=vec3(p.xy/stem.x,(p.z/stem.x)*.45-st.z*.55);
       float k=n3(u*.13+seed)*.65+(fine? n3(u*.4)*.35:.175);
@@ -45,12 +48,12 @@
     if(stem.z>.01 && r<stem.w && p.z<hd*2.){
       vec3 u=vec3(p.xy-dir*st.z*stem.w*.05,p.z*1.6)/stem.w;
       float k=n3(u*.9+seed)*.6+(fine? n3(u*2.6)*.4:.2);
-      ds=max(ds,(1.-length(vec2(r/stem.w,p.z/hd)))*.9+(k-.55)*1.2);
+      ds=max(ds,(1.-length(vec2(r/stem.w,max(p.z,0.)/hd)))*.9+(k-.55)*1.2);
     }
     return max(dcap,ds*.9);
   }
   vec3 fire(float h){ // cooling gas, over-exposed when very hot
-    return vec3(1.,.36,.09)*smoothstep(0.,.45,h)*1.1+vec3(.55,.6,.22)*smoothstep(.3,.8,h)*1.6+vec3(1.,1.2,1.5)*smoothstep(.65,1.15,h)*2.2;
+    return vec3(1.,.30,.06)*smoothstep(0.,.4,h)*1.25+vec3(.5,.62,.16)*smoothstep(.3,.75,h)*1.7+vec3(1.,1.2,1.5)*smoothstep(.7,1.2,h)*2.4;
   }
   void main(){
     vec3 rd=normalize(Z+X*v.x*tn.x+Y*v.y*tn.y);
@@ -58,7 +61,7 @@
     vec3 col=vec3(0.); float T=1.;
     // bounding box of the cloud
     float B=max(cap.x*1.32,stem.w), top=cap.z+cap.y*1.45;
-    vec3 lo=vec3(-B,-B,0.), hi=vec3(B,B,top), iv=1./(rd+vec3(1e-6));
+    vec3 lo=vec3(-B,-B,floorZ), hi=vec3(B,B,top), iv=1./(rd+vec3(1e-6));
     vec3 a=(lo-cam)*iv, b=(hi-cam)*iv, mn=min(a,b), mx=max(a,b);
     float t0=max(max(mn.x,mn.y),max(mn.z,0.)), t1=min(mx.x,min(mx.y,mx.z));
     if(t1>t0 && st.w>.01){
@@ -75,11 +78,15 @@
           float sh=exp(-max(l,0.)*3.2-max(l2,0.)*1.6);
           float hgt=clamp(p.z/top,0.,1.);
           float inCap=smoothstep(.2,.6,p.z/max(cap.z,.001));
-          vec3 alb=mix(vec3(.52,.43,.35),vec3(.86,.82,.79),inCap);
-          vec3 c=alb*(amb*(.45+.55*hgt)+key*sh);
+          vec3 alb=mix(vec3(.55,.45,.36),vec3(.97,.94,.91),inCap);
+          float loc=mix(hgt,clamp((p.z-cap.z)/cap.y*.5+.5,0.,1.),inCap);
+          vec3 c=alb*(amb*(.42+.75*loc)+key*sh*1.45);
           float core=clamp(1.-length(vec3(p.xy,p.z-cap.z)/vec3(cap.x,cap.x,cap.y)),0.,1.);
-          float ht=st.y*mix(1.,.35+core*1.1+d*.45,st.x)*mix(.25,1.,inCap);
-          c+=fire(ht)*step(.02,st.y); c=1.-exp(-c*1.25);
+          // a cooling crust with hotter gas showing through the cracks
+          float crk=n3(p/cap.x*1.05+vec3(0.,0.,-st.z*.4)+seed), cool=clamp(1.5-st.y*1.1,0.,1.);
+          float ht=st.y*mix(1.,.35+core*1.1+d*.45,st.x)*mix(.25,1.,inCap)*mix(1.,.15+1.7*crk*crk+core*.8,max(cool,film*.55));
+          ht*=mix(1.,.74,film);
+          c*=1.-.55*clamp(st.y*2.,0.,1.)*cool; c+=fire(ht)*step(.02,st.y); c=1.-exp(-c*1.25);
           col+=T*e*c; T*=1.-e; if(T<.02) break;
         }
         t+=ds;
@@ -98,13 +105,15 @@
     // glow around the burst and whole-frame flash
     vec3 c0=normalize(vec3(0.,0.,cap.z)-cam); float ang=acos(clamp(dot(c0,rd),-1.,1.));
     float sz=cap.x/length(vec3(0.,0.,cap.z)-cam);
-    float g=fx.y*(exp(-pow(ang/(sz*1.5+.02),1.)*.9)*.9+.05/(ang*ang*12.+.12));
+    float g=fx.y*mix(1.,.45,film)*(exp(-pow(ang/(sz*1.5+.02),1.)*.9)*.9+.05/(ang*ang*12.+.12));
     vec3 gc=mix(vec3(1.,.42,.14),vec3(1.,.96,.9),clamp(st.y,0.,1.));
-    vec3 gl=1.-exp(-gc*g*mix(.35,1.,vis)*1.25); col=col+gl*(1.-col);
+    vec3 gl=1.-exp(-gc*g*mix(.6,1.,vis)*1.25); col=col+gl*(1.-col);
     al=clamp(al+g*.25,0.,1.);
-    float f=fx.x*(.35+.65*smoothstep(1.9,.2,ang)); 
+    // filmed through a dark filter: the surroundings go dark instead of the picture going white
+    float dk=film*fx.x*.8; al=al+(1.-al)*dk;
+    float f=fx.x*(1.-film)*(.35+.65*smoothstep(1.9,.2,ang)); 
     col=mix(col,vec3(1.,.985,.95),f); al=mix(al,1.,f);
-    al=max(al,0.); o=vec4(min(col,vec3(1.)),al);
+    o=vec4(min(col,vec3(1.)),al);
   }`;
 
   function noiseTexture(gl) {
@@ -160,7 +169,7 @@
         for (const k of ['cam', 'X', 'Y', 'Z', 'cap', 'sun']) gl.uniform3fv(u(k), p[k]);
         for (const k of ['stem', 'st', 'fx']) gl.uniform4fv(u(k), p[k]);
         gl.uniform2fv(u('tn'), p.tn); gl.uniform2fv(u('day'), p.day);
-        gl.uniform1f(u('rotoOn'), p.mask ? p.roto : 0); gl.uniform1f(u('seed'), 0.37);
+        gl.uniform1f(u('rotoOn'), p.mask ? p.roto : 0); gl.uniform1f(u('seed'), 0.37); gl.uniform1f(u('film'), p.film); gl.uniform1f(u('floorZ'), p.floorZ);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },
     };

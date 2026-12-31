@@ -1,10 +1,13 @@
 /* NUCLEAR EYE: camera, sensors, map, timeline and interface. */
 {
   const $ = (id) => document.getElementById(id), P = window.Phys, clamp = P.clamp, D = Math.PI / 180;
-  const T0 = -4, T1 = Math.log10(14 * 86400); // timeline: 0.1 ms to 14 days, logarithmic
+  // Timeline from 0.1 ms to 14 days. Half of its length belongs to 1 s - 10 min, where the cloud is.
+  const TL = [[0, 1e-4], [0.08, 0.01], [0.18, 0.2], [0.28, 1], [0.5, 15], [0.66, 60], [0.82, 600], [0.9, 7200], [1, 14 * 86400]];
+  const tAt = (x) => { let i = 0; while (i < TL.length - 2 && x > TL[i + 1][0]) i++; const [a, p] = TL[i], [b, q] = TL[i + 1]; return p * Math.pow(q / p, (x - a) / (b - a)); };
+  const xAt = (t) => { if (t <= TL[0][1]) return 0; let i = 0; while (i < TL.length - 2 && t > TL[i + 1][1]) i++; const [a, p] = TL[i], [b, q] = TL[i + 1]; return Math.min(1, a + ((b - a) * Math.log(t / p)) / Math.log(q / p)); };
   const S = Object.assign({
     W: 300, hob: 800, gz: { lat: 32.09, lon: 34.664 }, me: { lat: 32.0809, lon: 34.7806 }, eye: 24, place: 'open',
-    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 2, labels: true, snd: true, count: 0,
+    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 2, labels: true, snd: true, count: 0, eyeMode: 'auto',
   }, load());
   // bg: demo | camera | photo. alt: ground height above sea, when known
   const V = { t: 0, playing: false, started: false, bg: 'demo', az: 0, el: 6, basis: null, sensor: false, list: [], listFor: null, altMe: 0, altGz: 0, tap: 'gz', dirty: true, errs: [] };
@@ -156,7 +159,7 @@
   }
   let maskAt = 0;
   function makeMask(cam, tn, t) { // white: sky, the explosion may show. black: foreground
-    const w = 120, h = Math.max(20, Math.round((w * stage.clientHeight) / stage.clientWidth));
+    const w = 160, h = Math.max(20, Math.round((w * stage.clientHeight) / stage.clientWidth));
     if (maskC.width !== w || maskC.height !== h) { maskC.width = w; maskC.height = h; }
     mc.fillStyle = '#fff'; mc.fillRect(0, 0, w, h);
     const pic = V.bg !== 'demo' && S.roto >= 1;
@@ -176,11 +179,18 @@
         const p = q.pop(), x = p % w, y = (p / w) | 0, i = p * 4;
         for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
           if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-          const r = ny * w + nx, j = r * 4; if (sky[r] || elev(nx, ny) < -0.01) continue;
+          const r = ny * w + nx, j = r * 4; if (sky[r] || elev(nx, ny) < -0.05) continue;
           const step = Math.abs(d[i] - d[j]) + Math.abs(d[i + 1] - d[j + 1]) + Math.abs(d[i + 2] - d[j + 2]);
           const far = Math.abs(d[j] - mean[0]) + Math.abs(d[j + 1] - mean[1]) + Math.abs(d[j + 2] - mean[2]);
           if (step < 30 && far < 260 && lum(j) > best * 0.32) { sky[r] = 1; q.push(r); }
         }
+      }
+      // sky seen through leaves and gaps: same colour as the open sky on that row
+      let rm = mean;
+      for (let y = 0; y < h; y++) {
+        let a = 0, b2 = 0, c2 = 0, m = 0; for (let x = 0; x < w; x++) { const r = y * w + x; if (sky[r]) { a += d[r * 4]; b2 += d[r * 4 + 1]; c2 += d[r * 4 + 2]; m++; } }
+        if (m > w * 0.08) rm = [a / m, b2 / m, c2 / m];
+        for (let x = 0; x < w; x++) { const r = y * w + x, j = r * 4; if (!sky[r] && elev(x, y) > -0.05 && Math.abs(d[j] - rm[0]) + Math.abs(d[j + 1] - rm[1]) + Math.abs(d[j + 2] - rm[2]) < 48) sky[r] = 1; }
       }
       for (let i = 0; i < sky.length; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = sky[i] * 255; d[i * 4 + 3] = 255; }
       mc.putImageData(im, 0, 0);
@@ -204,7 +214,7 @@
     if (V.playing) {
       const v = $('speed').value;
       if (V.t <= 0) V.t = V.t + dt >= 0 ? 1e-4 : V.t + dt; // the countdown always runs in real time
-      else if (v === 'sweep') V.t = Math.pow(10, Math.log10(V.t) + (dt * (T1 - T0)) / 40);
+      else if (v === 'sweep') V.t = tAt(Math.min(1, xAt(V.t) + dt / 40));
       else V.t += dt * +v;
       if (V.t >= 14 * 86400) { V.t = 14 * 86400; V.playing = false; }
       V.uiDirty = true;
@@ -217,8 +227,11 @@
     const cam = view(), st = Status.at(R, t);
     const rate = live ? P.heatRate(S.W, t, R.total) / 0.0239 : 0;
     const pulse = live ? Math.exp(-Math.pow(t / (0.0025 * Math.sqrt(S.W)), 2)) * clamp(R.total * 6 / S.W * 8, 0.12, 1) : 0;
-    const flash = clamp(Math.max(Math.log2(1 + rate / 2) / 7.5, pulse), 0, 1);
-    if (V.bg === 'demo') drawDemo(cam, tn, t, flash); else if (V.bg === 'photo') drawPhoto(); else if (scene.width) scene.width = 0;
+    // In real time you see what an eye sees: a white-out that fades as the eye adapts. Slowed down, paused or scrubbing: filmed through a dark filter.
+    const slow = !V.playing || +$('speed').value < 1 || $('speed').value === 'sweep', want = S.eyeMode === 'auto' ? +slow : +(S.eyeMode === 'film');
+    V.film = V.film === undefined ? want : V.film + (want - V.film) * Math.min(1, dt * 5);
+    const raw = clamp(Math.max(Math.log2(1 + rate / 2) / 7.5, pulse), 0, 1), flash = raw * P.lerp(1 / (1 + (t / 3) ** 2), 1, V.film);
+    if (V.bg === 'demo') drawDemo(cam, tn, t, flash * (1 - V.film)); else if (V.bg === 'photo') drawPhoto(); else if (scene.width) scene.width = 0;
     const need = S.roto > 0; if (need && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
     if (gpu) {
       const heat = live ? 1.35 * Math.exp((-1.7 * t) / c.cool) : 0, cl = Math.exp(-Math.pow(t / (c.tau * 0.25), 2) * 0.2);
@@ -228,8 +241,8 @@
         cam: R.cam, X: cam.x, Y: cam.y, Z: cam.z, tn,
         cap: [c.R / 1000, c.H / 1000, c.z / 1000], stem: [c.stemR / 1000, c.stemTop / 1000, c.k > 0.004 ? c.stemStrength : 0, dust],
         st: [c.morph, heat, 1.6 * Math.log(1 + (t / c.tau) * 9), c.fade], fx: [flash, clamp(heat, 0, 1.2) * 0.85 * cl, shockR, live && shockR > (c.fb / 1000) * 1.1 ? 0.3 * Math.exp(-shockR / (0.9 * Math.cbrt(S.W))) : 0],
-        sun: unit([sun.dir[0], sun.dir[1], Math.max(sun.dir[2], 0.12)]), day: [clamp((sun.el + 6) / 16, 0, 1), clamp(1 - sun.el / 20, 0, 1)],
-        mask: need ? maskC : null, roto: 1 - engulf,
+        sun: unit([sun.dir[0], sun.dir[1], Math.max(sun.dir[2], 0.4)]), day: [clamp((sun.el + 6) / 16, 0, 1), clamp(1 - sun.el / 20, 0, 1)],
+        film: V.film, floorZ: need && V.bg !== 'demo' ? (-R.d / 1000) * 0.045 : 0, mask: need ? maskC : null, roto: 1 - engulf,
       } : null, dt);
     }
     if (st.hit && !wasHit && V.playing && R.psi > 0.08) boom();
@@ -277,7 +290,7 @@
     set('nRad', st.dose >= 0.1 ? `${num(st.dose)} Gy` : st.dose < 1e-5 ? '0 mGy' : `${num(st.dose * 1000)} mGy`);
     set('nRad2', st.xrays >= 1 ? `${num(st.xrays)} X-rays` : st.falloutIn > 0 && V.t > 0 ? `fallout in ${Status.time(st.falloutIn)}` : 'nothing yet');
     if (document.activeElement !== $('tIn')) $('tIn').value = clock(V.t);
-    if (!V.scrubbing) $('scrub').value = V.t <= 0 ? 0 : Math.round(((Math.log10(V.t) - T0) / (T1 - T0)) * 2000);
+    if (!V.scrubbing) $('scrub').value = V.t <= 0 ? 0 : Math.round(xAt(V.t) * 4000);
     set('play', V.playing ? 'Pause' : V.t === 0 ? 'Detonate' : V.t >= 14 * 86400 ? 'Again' : 'Play');
     const off = norm(R.az - lookAz()), half = Math.atan(tn[0]) / D;
     set('bearing', `${S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${km(R.d)} ${compass(R.az)}`);
@@ -305,7 +318,7 @@
     }
   }
   function marks() {
-    const x = (t) => ((Math.log10(t) - T0) / (T1 - T0)) * 100, box = $('marks'); box.textContent = '';
+    const x = (t) => xAt(t) * 100, box = $('marks'); box.textContent = '';
     const ev = [[P.tMax(S.W), 'Heat'], [R.arrive, 'Blast'], ...(R.fo.rate > 1e-3 ? [[R.fo.arrive, 'Fallout']] : [])].filter((e) => e[0] < 14 * 86400);
     ev.forEach(([t, n], i) => { const s = document.createElement('span'); s.textContent = n; s.style.left = x(t) + '%'; if (i === 0) s.className = 'r'; box.append(s); });
   }
@@ -318,7 +331,7 @@
     V.uiDirty = true;
   };
   const scrub = $('scrub');
-  scrub.oninput = () => { V.playing = false; const v = +scrub.value; V.t = v === 0 ? 0 : Math.pow(10, T0 + (v / 2000) * (T1 - T0)); V.uiDirty = true; };
+  scrub.oninput = () => { V.playing = false; const v = +scrub.value; V.t = v === 0 ? 0 : tAt(v / 4000); V.uiDirty = true; };
   scrub.onpointerdown = () => (V.scrubbing = true); addEventListener('pointerup', () => (V.scrubbing = false));
   $('tIn').onfocus = (e) => { V.playing = false; e.target.select(); };
   $('tIn').onchange = (e) => { const t = parseTime(e.target.value); if (t !== null) V.t = clamp(t, 0, 14 * 86400); else toast('Write a time such as 250 ms, 3 s or 2 min.'); e.target.blur(); V.uiDirty = true; };
@@ -345,6 +358,8 @@
   bind('yield', (v) => { const w = Math.pow(10, Y0 + (v / 1000) * (Y1 - Y0)); S.W = +w.toPrecision(2); });
   bind('hob', (v) => (S.hob = v)); bind('eye', (v) => (S.eye = v)); bind('vis', (v) => (S.vis = v)); bind('wind', (v) => (S.wind = v)); bind('from', (v) => (S.from = v));
   bind('fov', (v) => (S.fov = v)); bind('yaw', (v) => { if (!(V.sensor && V.bg === 'camera')) V.az += v - S.yaw; S.yaw = v; }); bind('pit', (v) => { if (!(V.sensor && V.bg === 'camera')) V.el += v - S.pit; S.pit = v; });
+  $('classic').onclick = () => { S.hob = Math.round((62 * Math.pow(S.W, 0.4)) / 20) * 20; solve(); sync(); };
+  document.querySelectorAll('[data-eye]').forEach((b) => (b.onclick = () => { S.eyeMode = b.dataset.eye; save(); sync(); }));
   $('count').onchange = (e) => { S.count = clamp(+e.target.value || 0, 0, 600000); save(); };
   $('labels').onchange = (e) => { S.labels = e.target.checked; save(); V.uiDirty = true; }; $('snd').onchange = (e) => { S.snd = e.target.checked; save(); };
   for (const [k, p] of Object.entries(Status.PLACES)) { const b = document.createElement('button'); b.type = 'button'; b.textContent = p.name; b.dataset.k = k; b.onclick = () => { S.place = k; solve(); sync(); }; $('places').append(b); }
@@ -363,7 +378,11 @@
     for (const k in val) if (k !== skip) $(k).value = val[k];
     $('labels').checked = S.labels; $('snd').checked = S.snd;
     set('yieldOut', yieldText(S.W)); set('hobOut', S.hob ? `${S.hob} m` : 'on the ground');
-    set('hobNote', P.isGround(S.W, S.hob) ? 'The fireball touches the ground. It sucks up soil, which comes down as radioactive fallout.' : 'The fireball stays clear of the ground, so there is almost no local fallout.');
+    set('hobNote', P.isGround(S.W, S.hob) ? 'The fireball touches the ground. It sucks up soil, which makes a thick stem and comes down as radioactive fallout.'
+      : P.cloud(S.W, 60, S.hob).joins ? 'The fireball stays clear of the ground, so there is almost no local fallout. The dust stem rises late and then joins the cloud.'
+      : 'This burst is so high that the dust never reaches the cloud. You get a floating cloud with a thin ribbon of dust under it. For the classic mushroom, lower it.');
+    $('classic').hidden = P.cloud(S.W, 60, S.hob).joins;
+    document.querySelectorAll('[data-eye]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.eye === S.eyeMode));
     set('eyeOut', `${S.eye} m`); set('visOut', `${S.vis} km`); set('windOut', `${S.wind} km/h`); set('fromOut', `${S.from}° ${compass(S.from)}`);
     set('fovOut', `${S.fov}°`); set('yawOut', `${S.yaw.toFixed(1)}°`); set('pitOut', `${S.pit.toFixed(1)}°`);
     document.querySelectorAll('#places button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === S.place));
@@ -381,7 +400,7 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 4', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 5', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? 'working' : 'no signal'}${V.absolute ? ', absolute' : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,

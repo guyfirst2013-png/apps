@@ -26,7 +26,7 @@ button{font-size:18px}
 #tags span{position:absolute;transform:translate(-50%,-100%);background:#0b0b0bcc;color:#fff;font:600 13px/1.2 Barlow,sans-serif;padding:4px 7px;border-radius:4px;max-width:150px;text-align:center;pointer-events:none}
 #tags span[data-l="0"]{background:#f3f0e8;color:#0b0b0b}#tags span[data-l="1"]{background:#ffd400;color:#0b0b0b}#tags span[data-l="2"]{background:#ff8f1f;color:#0b0b0b}#tags span[data-l="3"]{background:#c91a14}
 
-#panel{background:var(--bg);padding:14px 16px calc(10px + env(safe-area-inset-bottom));display:grid;gap:10px;transition:background .15s}
+#panel{background:var(--bg);padding:14px 16px calc(10px + env(safe-area-inset-bottom));display:grid;gap:10px}
 h1{margin:0;font-size:clamp(25px,7.2vw,34px);line-height:1.02;font-weight:700;text-wrap:balance}
 #status{min-height:104px}
 #sub{margin:5px 0 0;color:var(--dim);line-height:1.3}
