@@ -1,0 +1,27 @@
+# Nuclear Eye
+
+AR nuclear explosion viewer. Plain HTML and JavaScript, no build step, no API keys.
+
+## Put it on the phone
+Phones only allow camera, GPS and compass on an https address.
+1. Host it on GitHub Pages, in the `apps` repository: https://guyfirst2013-png.github.io/apps/nuclear-eye/.
+2. Open that address on the phone in Safari or Chrome, press Start camera, and allow camera, motion and location.
+3. Optional: Share > Add to Home Screen.
+
+On a computer, double-click index.html to run the sample city or load a photo.
+
+## Files
+- js/physics.js: heat, blast, prompt radiation, fallout, fireball and cloud size over time
+- js/status.js: all the "what is happening to me" lines, and the limits that trigger them
+- js/buildings.js: building types, damage limits, OpenStreetMap loading
+- js/render.js: the 3D cloud (WebGL2 shader)
+- js/app.js: camera, compass, roto, map, timeline, interface
+- vendor/: Leaflet 1.9.4 (map), geomagnetism 0.2.0 (magnetic north correction)
+
+## Online services (free, no key, fair-use limits)
+OpenStreetMap tiles, Nominatim (address search), Overpass (buildings), Open-Meteo (ground height, wind, visibility).
+If one stops working, only that part of the app is lost.
+
+## Accuracy
+Estimates for flat open ground, after Glasstone & Dolan, "The Effects of Nuclear Weapons" (1977).
+Not for emergency planning. Building damage is a guess from type, floors, year and distance.

@@ -1,0 +1,485 @@
+/* NUCLEAR EYE: camera, sensors, map, timeline and interface. */
+{
+  const $ = (id) => document.getElementById(id), P = window.Phys, clamp = P.clamp, D = Math.PI / 180;
+  const T0 = -4, T1 = Math.log10(14 * 86400); // timeline: 0.1 ms to 14 days, logarithmic
+  const S = Object.assign({
+    W: 300, hob: 800, gz: { lat: 32.09, lon: 34.664 }, me: { lat: 32.0809, lon: 34.7806 }, eye: 24, place: 'open',
+    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 2, labels: true, snd: true, count: 0,
+  }, load());
+  // bg: demo | camera | photo. alt: ground height above sea, when known
+  const V = { t: 0, playing: false, started: false, bg: 'demo', az: 0, el: 6, basis: null, sensor: false, list: [], listFor: null, altMe: 0, altGz: 0, tap: 'gz', dirty: true };
+  function load() { try { return JSON.parse(localStorage.getItem('nuclear-eye') || '{}'); } catch { return {}; } }
+  function save() { try { localStorage.setItem('nuclear-eye', JSON.stringify(S)); } catch { /* private mode */ } }
+
+  /* ---------- geography ---------- */
+  function offset(a, b) { // metres east, north from a to b
+    return [(b.lon - a.lon) * 111320 * Math.cos(((a.lat + b.lat) / 2) * D), (b.lat - a.lat) * 110574];
+  }
+  const move = (a, az, d) => ({ lat: a.lat + (d * Math.cos(az * D)) / 110574, lon: a.lon + (d * Math.sin(az * D)) / (111320 * Math.cos(a.lat * D)) });
+  const norm = (a) => ((a % 360) + 540) % 360 - 180;
+  const km = (m) => (m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m < 20000 ? 1 : 0)} km`);
+  const compass = (a) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((a % 360) + 360) % 360) / 45) % 8];
+  let R; // solved scenario
+  function solve() {
+    const [e, n] = offset(S.gz, S.me);
+    R = Status.solve({ W: S.W, h: S.hob, east: e, north: n, up: S.eye + V.altMe - V.altGz, vis: S.vis, windKmh: S.wind, windFrom: S.from, place: S.place });
+    R.az = (Math.atan2(-e, -n) / D + 360) % 360; // direction from me to ground zero
+    const drop = (R.d * R.d) / (2 * 7.43e6); // earth curvature with normal refraction
+    R.cam = [e / 1000, n / 1000, (Math.max(1.6, S.eye + 1.6) + V.altMe - V.altGz - drop) / 1000];
+    Buildings.prepare(V.list, R);
+    V.dirty = false; V.uiDirty = true; save(); marks(); drawMap();
+  }
+  const change = () => { V.dirty = true; };
+
+  /* ---------- where the phone is looking ---------- */
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (a) => { const l = Math.hypot(...a) || 1; return a.map((x) => x / l); };
+  function fromAngles(az, el) {
+    const z = [Math.sin(az * D) * Math.cos(el * D), Math.cos(az * D) * Math.cos(el * D), Math.sin(el * D)];
+    const x = [Math.cos(az * D), -Math.sin(az * D), 0];
+    return { x, y: cross(x, z), z };
+  }
+  let north = null, lastEvent = 0;
+  function onOrient(ev) {
+    if (ev.alpha == null || ev.beta == null) return;
+    if (ev.type === 'deviceorientation' && V.absolute && ev.webkitCompassHeading == null) return;
+    if (ev.type === 'deviceorientationabsolute') V.absolute = true;
+    lastEvent = performance.now(); V.sensor = true;
+    let alpha = ev.alpha;
+    if (ev.webkitCompassHeading != null && ev.webkitCompassHeading >= 0) {
+      // iPhone: alpha starts anywhere, so tie it to the compass while the phone is not upright
+      const off = norm(360 - ev.webkitCompassHeading - alpha), flat = Math.abs(ev.beta) < 65 && Math.abs(ev.gamma) < 45;
+      if (north === null) north = off; else if (flat) north += norm(off - north) * 0.06;
+      alpha += north; V.compass = ev.webkitCompassAccuracy;
+    }
+    alpha -= declination() + S.yaw;
+    const a = alpha * D, b = (ev.beta + S.pit) * D, g = ev.gamma * D, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
+    const dx = [ca * cg - sa * sb * sg, sa * cg + ca * sb * sg, -cb * sg], dy = [-sa * cb, ca * cb, sb], dz = [ca * sg + sa * sb * cg, sa * sg - ca * sb * cg, cb * cg];
+    const th = ((screen.orientation?.angle ?? window.orientation ?? 0)) * D, c = Math.cos(th), s = Math.sin(th);
+    const mix = (p, q, u, v) => p.map((k, i) => k * u + q[i] * v);
+    const y = mix(dx, dy, s, c), z = dz.map((k) => -k);
+    if (V.basis) { // light smoothing
+      const k = 0.35, z2 = unit(mix(V.basis.z, z, 1 - k, k)), y0 = mix(V.basis.y, y, 1 - k, k), x2 = unit(cross(z2, y0));
+      V.basis = { x: x2, y: cross(x2, z2), z: z2 };
+    } else V.basis = { x: mix(dx, dy, c, -s), y, z };
+  }
+  let decl = null, declFor = '';
+  function declination() { // magnetic north against true north
+    const key = S.me.lat.toFixed(1) + S.me.lon.toFixed(1);
+    if (key !== declFor) { declFor = key; try { decl = geomagnetism.model(new Date(), { allowOutOfBoundsModel: true }).point([S.me.lat, S.me.lon]).decl; } catch { decl = 0; } }
+    return decl;
+  }
+  const view = () => (V.sensor && V.bg === 'camera' && V.basis ? V.basis : fromAngles(V.az, V.el));
+  const lookAz = () => { const z = view().z; return (Math.atan2(z[0], z[1]) / D + 360) % 360; };
+  function lens() { // tangent of half the visible angle, allowing for the picture being cropped to the screen
+    const bw = stage.clientWidth, bh = stage.clientHeight, src = V.bg === 'camera' ? video : V.bg === 'photo' ? V.photo : null;
+    const vw = src?.videoWidth || src?.width || bw, vh = src?.videoHeight || src?.height || bh;
+    const f = Math.max(vw, vh) / 2 / Math.tan((S.fov / 2) * D), k = Math.max(bw / vw, bh / vh);
+    return [bw / 2 / (f * k), bh / 2 / (f * k)];
+  }
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  function sunPos() { // approximate sun direction, for lighting the cloud
+    const now = new Date(), n = now / 86400000 - 10957.5, L = 280.46 + 0.9856474 * n, g = (357.528 + 0.9856003 * n) * D;
+    const lam = (L + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * D, ep = 23.439 * D, dec = Math.asin(Math.sin(ep) * Math.sin(lam)), ra = Math.atan2(Math.cos(ep) * Math.sin(lam), Math.cos(lam));
+    const H = ((18.697374558 + 24.06570982441908 * n) * 15 + S.me.lon) * D - ra, la = S.me.lat * D;
+    const el = Math.asin(Math.sin(la) * Math.sin(dec) + Math.cos(la) * Math.cos(dec) * Math.cos(H));
+    const az = Math.atan2(-Math.sin(H), Math.tan(dec) * Math.cos(la) - Math.sin(la) * Math.cos(H));
+    return { dir: [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)], el: el / D };
+  }
+  let sun = { dir: [0.5, -0.5, 0.7], el: 40 }, sunAt = -1e9;
+
+  /* ---------- background picture and roto ---------- */
+  const stage = $('stage'), video = $('video'), scene = $('scene'), sc = scene.getContext('2d');
+  const maskC = document.createElement('canvas'), mc = maskC.getContext('2d', { willReadFrequently: true });
+  const project = (cam, tn, w, h) => (p) => { // p: metres from the viewer's eye
+    const z = dot(p, cam.z); return [w / 2 + (dot(p, cam.x) / z / tn[0]) * w / 2, h / 2 - (dot(p, cam.y) / z / tn[1]) * h / 2, z];
+  };
+  function walls(b, cam, pr, hgt) { // visible wall quads, near-clipped
+    const base = -(S.eye + 1.6), out = [];
+    for (let i = 0; i < b.poly.length; i++) {
+      let a = b.poly[i], c = b.poly[(i + 1) % b.poly.length];
+      const za = a[0] * cam.z[0] + a[1] * cam.z[1], zc = c[0] * cam.z[0] + c[1] * cam.z[1];
+      if (za < 2 && zc < 2) continue;
+      if (za < 2 || zc < 2) { const k = (2 - za) / (zc - za), m = [a[0] + (c[0] - a[0]) * k, a[1] + (c[1] - a[1]) * k]; if (za < 2) a = m; else c = m; }
+      const q = [pr([...a, base]), pr([...c, base]), pr([...c, base + hgt]), pr([...a, base + hgt])];
+      if (q.some((p) => p[2] < 0.5)) continue;
+      out.push({ q, d: Math.hypot((a[0] + c[0]) / 2, (a[1] + c[1]) / 2), n: Math.atan2(c[0] - a[0], c[1] - a[1]) });
+    }
+    return out.sort((p, q) => q.d - p.d);
+  }
+  const path = (g, q) => { g.beginPath(); q.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath(); };
+  const inView = (b, z) => b.x * z[0] + b.y * z[1] > -20;
+  function drawDemo(cam, tn, t, flash) {
+    const w = (scene.width = Math.round(stage.clientWidth * Math.min(devicePixelRatio, 2) * 0.75)), h = (scene.height = Math.round(stage.clientHeight * Math.min(devicePixelRatio, 2) * 0.75));
+    const pr = project(cam, tn, w, h), day = clamp((sun.el + 6) / 16, 0, 1), low = clamp(1 - sun.el / 18, 0, 1) * day;
+    const c = (a, b) => a.map((x, i) => Math.round(P.lerp(x, b[i], day)));
+    const top = c([6, 9, 20], [86, 142, 200]), bot = c([20, 24, 40], [206 + 40 * low, 218 - 40 * low, 226 - 90 * low]);
+    const hz = pr([cam.z[0] * 1e5, cam.z[1] * 1e5, 0])[1];
+    const g = sc.createLinearGradient(0, hz - h * 1.1, 0, hz); g.addColorStop(0, `rgb(${top})`); g.addColorStop(1, `rgb(${bot})`);
+    sc.fillStyle = g; sc.fillRect(0, 0, w, h);
+    const gr = c([12, 14, 18], [96, 98, 92]), sea = c([8, 14, 26], [58, 104, 128]), toSea = Math.abs(norm(lookAz() - 280)) < 70;
+    const g2 = sc.createLinearGradient(0, hz, 0, hz + h * 0.5); g2.addColorStop(0, `rgb(${toSea ? sea : gr})`); g2.addColorStop(toSea ? 0.13 : 0.02, `rgb(${toSea ? sea : gr})`); g2.addColorStop(toSea ? 0.14 : 0.03, `rgb(${gr})`); g2.addColorStop(1, `rgb(${gr})`);
+    sc.fillStyle = g2; sc.fillRect(0, hz, w, h);
+    for (const b of [...V.list].filter((b) => inView(b, cam.z)).sort((p, q) => q.d - p.d)) {
+      const s = Buildings.at(b, t, S.W), hgt = Math.max(1.5, b.h * (1 - 0.93 * s.fall)), tone = 0.72 + 0.38 * b.seed, haze = clamp(b.d / 2600, 0, 0.6);
+      for (const wl of walls(b, cam, pr, hgt)) {
+        const lit = 0.62 + 0.38 * Math.max(0, Math.sin(wl.n) * sun.dir[1] - Math.cos(wl.n) * sun.dir[0]);
+        let k = c([26, 27, 34], [206, 198, 184]).map((x) => x * tone * lit);
+        if (s.level > 1 || b.heat * P.heatFraction(S.W, t) > 25) k = k.map((x) => x * 0.42);
+        k = k.map((x, i) => Math.round(P.lerp(x, bot[i], haze) + flash * 60));
+        sc.fillStyle = sc.strokeStyle = `rgb(${k})`; path(sc, wl.q); sc.fill(); sc.stroke();
+        const [a, d, e, f] = wl.q, px = Math.abs(d[0] - a[0]), rows = Math.min(b.levels, 24);
+        if (px > 10 && b.d < 700 && s.fall < 0.4) { // rows of windows
+          sc.fillStyle = s.burning ? '#ff7a1f' : s.level ? '#07070a' : day < 0.4 ? (b.seed > 0.4 ? '#c9a55c' : '#1b1d26') : '#3d4a58';
+          const cols = clamp(Math.round(px / 16), 2, 9), L = (p, q, u) => [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u];
+          sc.beginPath();
+          for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) {
+            const u0 = (j + 0.25) / cols, u1 = (j + 0.75) / cols, v0 = (i + 0.35) / rows, v1 = (i + 0.78) / rows;
+            const q = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]].map(([u, v]) => L(L(a, d, u), L(f, e, u), v));
+            q.forEach((p, n) => (n ? sc.lineTo(...p) : sc.moveTo(...p))); sc.closePath();
+          }
+          sc.fill();
+        }
+      }
+    }
+  }
+  function drawPhoto() {
+    const w = (scene.width = stage.clientWidth), h = (scene.height = stage.clientHeight), im = V.photo, k = Math.max(w / im.width, h / im.height);
+    sc.drawImage(im, (w - im.width * k) / 2, (h - im.height * k) / 2, im.width * k, im.height * k);
+  }
+  let maskAt = 0;
+  function makeMask(cam, tn, t) { // white: sky, the explosion may show. black: foreground
+    const w = 120, h = Math.max(20, Math.round((w * stage.clientHeight) / stage.clientWidth));
+    if (maskC.width !== w || maskC.height !== h) { maskC.width = w; maskC.height = h; }
+    mc.fillStyle = '#fff'; mc.fillRect(0, 0, w, h);
+    const pic = V.bg !== 'demo' && S.roto >= 1;
+    if (pic) {
+      const src = V.bg === 'camera' ? video : V.photo, sw = src.videoWidth || src.width, sh = src.videoHeight || src.height;
+      if (!sw) return maskC;
+      const k = Math.max(w / sw, h / sh); mc.drawImage(src, (w - sw * k) / 2, (h - sh * k) / 2, sw * k, sh * k);
+      const im = mc.getImageData(0, 0, w, h), d = im.data, sky = new Uint8Array(w * h), q = [];
+      const elev = (x, y) => { const u = ((x + 0.5) / w * 2 - 1) * tn[0], v = (1 - (y + 0.5) / h * 2) * tn[1]; return cam.z[2] + cam.x[2] * u + cam.y[2] * v; };
+      // seeds: the smoothest, brightest pixels high above the horizon
+      let mean = [0, 0, 0], n = 0;
+      const lum = (i) => d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+      let best = 0; for (let x = 0; x < w; x++) if (elev(x, 0) > 0.02) best = Math.max(best, lum(x * 4));
+      for (let x = 0; x < w; x++) { const i = x * 4; if (elev(x, 0) > 0.02 && lum(i) > best * 0.6) { q.push(x); sky[x] = 1; mean[0] += d[i]; mean[1] += d[i + 1]; mean[2] += d[i + 2]; n++; } }
+      mean = mean.map((m) => m / Math.max(1, n));
+      while (q.length) { // grow through soft changes only: roofs, trees and cables have hard edges
+        const p = q.pop(), x = p % w, y = (p / w) | 0, i = p * 4;
+        for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
+          if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+          const r = ny * w + nx, j = r * 4; if (sky[r] || elev(nx, ny) < -0.01) continue;
+          const step = Math.abs(d[i] - d[j]) + Math.abs(d[i + 1] - d[j + 1]) + Math.abs(d[i + 2] - d[j + 2]);
+          const far = Math.abs(d[j] - mean[0]) + Math.abs(d[j + 1] - mean[1]) + Math.abs(d[j + 2] - mean[2]);
+          if (step < 30 && far < 260 && lum(j) > best * 0.32) { sky[r] = 1; q.push(r); }
+        }
+      }
+      for (let i = 0; i < sky.length; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = sky[i] * 255; d[i * 4 + 3] = 255; }
+      mc.putImageData(im, 0, 0);
+    }
+    if (V.bg === 'demo' ? S.roto >= 1 : S.roto === 2) {
+      const pr = project(cam, tn, w, h); mc.fillStyle = '#000';
+      for (const b of V.list) { if (!inView(b, cam.z) || b.d > R.d) continue; const s = Buildings.at(b, t, S.W); for (const wl of walls(b, cam, pr, V.bg === 'demo' ? Math.max(1.5, b.h * (1 - 0.93 * s.fall)) : b.h)) { path(mc, wl.q); mc.fill(); } }
+    }
+    return maskC;
+  }
+
+  /* ---------- drawing one frame ---------- */
+  let gpu = null, gpuErr = '';
+  try { gpu = Render.create($('gl')); } catch (e) { gpuErr = String(e); console.error(e); }
+  let last = performance.now(), wasHit = false;
+  function frame(now) {
+    const dt = Math.min(0.25, (now - last) / 1000); last = now;
+    if (V.dirty) solve();
+    if (now - sunAt > 20000) { sun = sunPos(); sunAt = now; }
+    if (V.playing) {
+      const v = $('speed').value;
+      if (V.t <= 0) V.t = V.t + dt >= 0 ? 1e-4 : V.t + dt; // the countdown always runs in real time
+      else if (v === 'sweep') V.t = Math.pow(10, Math.log10(V.t) + (dt * (T1 - T0)) / 40);
+      else V.t += dt * +v;
+      if (V.t >= 14 * 86400) { V.t = 14 * 86400; V.playing = false; }
+      V.uiDirty = true;
+    }
+    const tn = lens(), t = V.t, live = t > 0, c = P.cloud(S.W, Math.max(t, 0), S.hob);
+    if (V.follow && V.bg === 'demo') { // tilt up with the cloud until the person drags
+      const topEl = Math.atan2(c.topNow / 1000 - R.cam[2], Math.hypot(R.d, c.R * 0.5) / 1000) / D, half = Math.atan(tn[1]) / D;
+      V.el = clamp(live ? topEl - half * 0.72 : 7, 7, 50);
+    }
+    const cam = view(), st = Status.at(R, t);
+    const rate = live ? P.heatRate(S.W, t, R.total) / 0.0239 : 0;
+    const pulse = live ? Math.exp(-Math.pow(t / (0.0025 * Math.sqrt(S.W)), 2)) * clamp(R.total * 6 / S.W * 8, 0.12, 1) : 0;
+    const flash = clamp(Math.max(Math.log2(1 + rate / 2) / 7.5, pulse), 0, 1);
+    if (V.bg === 'demo') drawDemo(cam, tn, t, flash); else if (V.bg === 'photo') drawPhoto(); else if (scene.width) scene.width = 0;
+    const need = S.roto > 0; if (need && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
+    if (gpu) {
+      const heat = live ? 1.35 * Math.exp((-1.7 * t) / c.cool) : 0, cl = Math.exp(-Math.pow(t / (c.tau * 0.25), 2) * 0.2);
+      const shockR = P.shockRadius(S.W, Math.max(t, 0)) / 1000, engulf = clamp((Math.max(c.R, c.stemR * 3.5) / Math.max(R.d, 1) - 0.8) * 4, 0, 1);
+      const dust = Math.max(c.stemR * (1.2 + 2.6 * c.k), 1) / 1000;
+      gpu.draw(live && c.fade > 0.01 ? {
+        cam: R.cam, X: cam.x, Y: cam.y, Z: cam.z, tn,
+        cap: [c.R / 1000, c.H / 1000, c.z / 1000], stem: [c.stemR / 1000, c.stemTop / 1000, c.k > 0.004 ? c.stemStrength : 0, dust],
+        st: [c.morph, heat, 1.6 * Math.log(1 + (t / c.tau) * 9), c.fade], fx: [flash, clamp(heat, 0, 1.2) * 0.85 * cl, shockR, live && shockR > (c.fb / 1000) * 1.1 ? 0.3 * Math.exp(-shockR / (0.9 * Math.cbrt(S.W))) : 0],
+        sun: unit([sun.dir[0], sun.dir[1], Math.max(sun.dir[2], 0.12)]), day: [clamp((sun.el + 6) / 16, 0, 1), clamp(1 - sun.el / 20, 0, 1)],
+        mask: need ? maskC : null, roto: 1 - engulf,
+      } : null, dt);
+    }
+    if (st.hit && !wasHit && V.playing && R.psi > 0.08) boom();
+    wasHit = st.hit;
+    if (V.uiDirty || now - V.uiAt > 160) { ui(st, cam, tn); V.uiAt = now; V.uiDirty = false; }
+    requestAnimationFrame(frame);
+  }
+  let audio;
+  function boom() {
+    if (!S.snd) return;
+    const p = clamp(R.psi / 3, 0.05, 1);
+    if (R.psi > 0.3) { stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake'); navigator.vibrate?.([300, 60, 500]); }
+    try {
+      audio ??= new AudioContext(); const n = audio.sampleRate * 7, b = audio.createBuffer(1, n, audio.sampleRate), d = b.getChannelData(0); let l = 0;
+      for (let i = 0; i < n; i++) { l = l * 0.985 + (Math.random() * 2 - 1) * 0.15; d[i] = l * Math.exp((-3.4 * i) / n) * (i < 200 ? i / 200 : 1); }
+      const s = audio.createBufferSource(), g = audio.createGain(); s.buffer = b; g.gain.value = 0.25 + p; s.connect(g).connect(audio.destination); s.start();
+    } catch { /* no sound available */ }
+  }
+
+  /* ---------- status panel, labels, building list ---------- */
+  const set = (id, v) => { const e = $(id); if (e.textContent !== v) e.textContent = v; };
+  const num = (x) => (x >= 1000 ? Math.round(x).toLocaleString('en') : x >= 100 ? x.toFixed(0) : x >= 10 ? x.toFixed(0) : x >= 0.1 ? x.toFixed(1) : x > 0.0005 ? x.toFixed(3) : '0');
+  function clock(t) { return t < 0 ? `-${(-t).toFixed(3)} s` : t === 0 ? '0 ms' : t < 1 ? `${(t * 1000).toFixed(t < 0.1 ? 1 : 0)} ms` : t < 60 ? `${t.toFixed(3)} s` : t < 3600 ? `${(t / 60).toFixed(1)} min` : t < 86400 ? `${(t / 3600).toFixed(1)} h` : `${(t / 86400).toFixed(1)} d`; }
+  function parseTime(s) { // "250" or "250 ms", "3 s", "2 min", "5 h", "14 d"
+    const m = /^\s*(-?[\d.]+)\s*(ms|min|m|s|h|d)?/i.exec(s.replace(',', '.')); if (!m) return null;
+    return +m[1] * { ms: 0.001, s: 1, min: 60, m: 60, h: 3600, d: 86400 }[(m[2] || 'ms').toLowerCase()];
+  }
+  function inFrame(cam, tn) { // nearest building in each direction, biggest first
+    const half = Math.atan(tn[0]) / D, az = lookAz(), slots = {};
+    for (const b of V.list) {
+      const a = norm(Math.atan2(b.x, b.y) / D - az); if (Math.abs(a) > half || b.d < 12) continue;
+      const k = Math.round(a / 4); if (!slots[k] || b.h / b.d > slots[k].h / slots[k].d) slots[k] = b;
+    }
+    return Object.values(slots).sort((p, q) => q.h / q.d - p.h / p.d);
+  }
+  const NAMES = ['no burns', '1st-degree burns', '2nd-degree burns', '3rd-degree burns'];
+  function ui(st, cam, tn) {
+    document.body.dataset.level = st.level;
+    let head = st.head, sub = st.sub;
+    if (V.t < 0) { head = `Detonation in ${(-V.t).toFixed(V.t > -10 ? 3 : 0)} s.`; sub = 'Point the phone at it. Or do not.'; }
+    set('head', head); set('sub', sub);
+    set('nHeat', `${num(st.heat)} cal`); set('nHeat2', V.t > 0 && st.suns > 1 ? `per cm², ${num(st.suns)} suns now` : `per cm², ${NAMES[st.burn]}`);
+    set('nBlast', st.hit ? `${num(st.psi)} psi` : R.arrive - V.t < 3600 && V.t > 0 ? `in ${Status.time(st.left)}` : '0 psi');
+    set('nBlast2', st.hit ? `${num(R.wind)} km/h wind` : `${num(R.psi)} psi on the way`);
+    set('nRad', st.dose >= 0.1 ? `${num(st.dose)} Gy` : st.dose < 1e-5 ? '0 mGy' : `${num(st.dose * 1000)} mGy`);
+    set('nRad2', st.xrays >= 1 ? `${num(st.xrays)} X-rays` : st.falloutIn > 0 && V.t > 0 ? `fallout in ${Status.time(st.falloutIn)}` : 'nothing yet');
+    if (document.activeElement !== $('tIn')) $('tIn').value = clock(V.t);
+    if (!V.scrubbing) $('scrub').value = V.t <= 0 ? 0 : Math.round(((Math.log10(V.t) - T0) / (T1 - T0)) * 2000);
+    set('play', V.playing ? 'Pause' : V.t === 0 ? 'Detonate' : V.t >= 14 * 86400 ? 'Again' : 'Play');
+    const off = norm(R.az - lookAz()), half = Math.atan(tn[0]) / D;
+    set('bearing', `${S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${km(R.d)} ${compass(R.az)}`);
+    const tr = $('turn'); tr.hidden = Math.abs(off) < half * 0.95;
+    if (!tr.hidden) { set('turn', off < 0 ? `◀ Turn ${Math.round(-off)}° left` : `Turn ${Math.round(off)}° right ▶`); tr.style.cssText = off < 0 ? 'left:10px' : 'right:10px'; }
+    const vis = inFrame(cam, tn), tags = $('tags'), list = S.labels ? vis.slice(0, 40) : [], w = stage.clientWidth, h = stage.clientHeight, pr = project(cam, tn, w, h);
+    const used = []; tags.textContent = '';
+    for (const b of list) {
+      if (used.length >= 4) break;
+      const p = pr([b.x, b.y, b.h * 0.8 - S.eye]); if (p[1] < 76 || p[1] > h - 20 || p[0] < 78 || p[0] > w - 78 || used.some((u) => Math.abs(u[0] - p[0]) < 155 && Math.abs(u[1] - p[1]) < 60)) continue;
+      const s = Buildings.at(b, V.t, S.W); if (s.level === 0 && !s.burning) continue;
+      const e = document.createElement('span'); e.textContent = s.text; e.dataset.l = s.level; e.style.cssText = `left:${p[0]}px;top:${p[1]}px`; tags.append(e); used.push(p);
+    }
+    if (!$('sheet').hidden && V.page === 'blds') buildingPage(vis);
+    if (V.sensor && performance.now() - lastEvent > 2500) V.sensor = false;
+  }
+  function buildingPage(vis) {
+    const sts = vis.map((b) => Buildings.at(b, V.t, S.W)), n = (f) => sts.filter(f).length;
+    set('bldSum', vis.length ? `In this frame at ${clock(V.t)}: ${n((s) => s.level >= 4)} flattened, ${n((s) => s.level === 3)} gutted, ${n((s) => s.level === 1 || s.level === 2)} damaged, ${n((s) => s.level === 0)} standing.` : 'No known buildings in this direction.');
+    const ul = $('bldList'); ul.textContent = '';
+    for (const b of vis.slice(0, 14)) {
+      const s = Buildings.at(b, V.t, S.W), li = document.createElement('li'), mk = (t, x) => { const e = document.createElement(t); e.textContent = x; li.append(e); };
+      const fate = Buildings.at(b, b.arrive + 60, S.W);
+      mk('b', b.name); mk('b', s.text); mk('small', `${Buildings.KINDS[b.kind][0]}, ${b.known ? '' : 'about '}${b.levels} floors${b.year ? `, built ${b.year}` : ''}, ${km(b.d)} away.${V.t < b.arrive ? ` At ${clock(b.arrive)}: ${fate.text.toLowerCase()}.` : ` Took ${num(b.psi)} psi.`}`); ul.append(li);
+    }
+  }
+  function marks() {
+    const x = (t) => ((Math.log10(t) - T0) / (T1 - T0)) * 100, box = $('marks'); box.textContent = '';
+    const ev = [[P.tMax(S.W), 'Heat'], [R.arrive, 'Blast'], ...(R.fo.rate > 1e-3 ? [[R.fo.arrive, 'Fallout']] : [])].filter((e) => e[0] < 14 * 86400);
+    ev.forEach(([t, n], i) => { const s = document.createElement('span'); s.textContent = n; s.style.left = x(t) + '%'; if (i === 0) s.className = 'r'; box.append(s); });
+  }
+
+  /* ---------- controls ---------- */
+  const toast = (m, ms = 5000) => { const e = $('toast'); e.textContent = m; e.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (e.hidden = true), ms); };
+  $('play').onclick = () => {
+    if (V.playing) V.playing = false;
+    else { if (V.t === 0 || V.t >= 14 * 86400) { V.t = -S.count / 1000; if (V.t === 0) V.t = 1e-4; wasHit = false; if (!V.sensor && Math.abs(norm(R.az - lookAz())) > 30) lookAtBomb(); } V.playing = true; try { audio ??= new AudioContext(); audio.resume(); } catch { /* none */ } }
+    V.uiDirty = true;
+  };
+  const scrub = $('scrub');
+  scrub.oninput = () => { V.playing = false; const v = +scrub.value; V.t = v === 0 ? 0 : Math.pow(10, T0 + (v / 2000) * (T1 - T0)); V.uiDirty = true; };
+  scrub.onpointerdown = () => (V.scrubbing = true); addEventListener('pointerup', () => (V.scrubbing = false));
+  $('tIn').onfocus = (e) => { V.playing = false; e.target.select(); };
+  $('tIn').onchange = (e) => { const t = parseTime(e.target.value); if (t !== null) V.t = clamp(t, 0, 14 * 86400); else toast('Write a time such as 250 ms, 3 s or 2 min.'); e.target.blur(); V.uiDirty = true; };
+  $('tIn').onkeydown = (e) => { if (e.key === 'Enter') e.target.blur(); };
+
+  const TITLES = { bomb: 'The bomb', map: 'Where', me: 'Where I am standing', blds: 'Buildings in frame', look: 'View' };
+  function open(page) {
+    V.page = page; $('sheet').hidden = false; $('sheet').scrollTop = 0; set('sheetTitle', TITLES[page]);
+    document.querySelectorAll('[data-page]').forEach((e) => (e.hidden = e.dataset.page !== page));
+    if (page === 'map') { initMap(); map.invalidateSize(); fit(); } sync(); V.uiDirty = true;
+  }
+  const shut = () => { $('sheet').hidden = true; };
+  document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => open(b.dataset.tab)));
+  $('close').onclick = shut; $('bearing').onclick = () => open('map'); addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
+  const lookAtBomb = () => { V.az = R.az; V.el = 7; V.follow = true; };
+  $('turn').onclick = () => { if (V.sensor && V.bg === 'camera') toast('Turn the phone that way.'); else lookAtBomb(); };
+
+  // Yield slider: 0.02 kt to 50 Mt, logarithmic
+  const Y0 = Math.log10(0.02), Y1 = Math.log10(50000);
+  const yieldText = (w) => (w >= 1000 ? `${+(w / 1000).toPrecision(3)} megatons` : w < 1 ? `${Math.round(w * 1000)} tons` : `${+w.toPrecision(3)} kilotons`);
+  const PRE = [['Davy Crockett, 20 t', 0.02, 0], ['Hiroshima, 15 kt', 15, 580], ['Nagasaki, 21 kt', 21, 500], ['Modern warhead, 100 kt', 100, 1000], ['Minuteman, 300 kt', 300, 1500], ['1 megaton', 1000, 2400], ['Castle Bravo, 15 Mt', 15000, 0], ['Tsar Bomba, 50 Mt', 50000, 4000]];
+  for (const [n, w, h] of PRE) { const b = document.createElement('button'); b.type = 'button'; b.textContent = n; b.onclick = () => { S.W = w; S.hob = h; change(); solve(); sync(); }; $('presets').append(b); }
+  const bind = (id, fn) => ($(id).oninput = (e) => { fn(+e.target.value); solve(); sync(id); });
+  bind('yield', (v) => { const w = Math.pow(10, Y0 + (v / 1000) * (Y1 - Y0)); S.W = +w.toPrecision(2); });
+  bind('hob', (v) => (S.hob = v)); bind('eye', (v) => (S.eye = v)); bind('vis', (v) => (S.vis = v)); bind('wind', (v) => (S.wind = v)); bind('from', (v) => (S.from = v));
+  bind('fov', (v) => (S.fov = v)); bind('yaw', (v) => { if (!(V.sensor && V.bg === 'camera')) V.az += v - S.yaw; S.yaw = v; }); bind('pit', (v) => { if (!(V.sensor && V.bg === 'camera')) V.el += v - S.pit; S.pit = v; });
+  $('count').onchange = (e) => { S.count = clamp(+e.target.value || 0, 0, 600000); save(); };
+  $('labels').onchange = (e) => { S.labels = e.target.checked; save(); V.uiDirty = true; }; $('snd').onchange = (e) => { S.snd = e.target.checked; save(); };
+  for (const [k, p] of Object.entries(Status.PLACES)) { const b = document.createElement('button'); b.type = 'button'; b.textContent = p.name; b.dataset.k = k; b.onclick = () => { S.place = k; solve(); sync(); }; $('places').append(b); }
+  document.querySelectorAll('[data-roto]').forEach((b) => (b.onclick = () => { S.roto = +b.dataset.roto; save(); sync(); }));
+  document.querySelectorAll('[data-bg]').forEach((b) => (b.onclick = () => (b.dataset.bg === 'camera' ? startCamera() : b.dataset.bg === 'photo' ? $('photo').click() : setBg('demo'))));
+
+  const EFFECTS = () => {
+    const sl = (d) => Math.hypot(d, S.hob), lim = P.burnLimits(S.W);
+    return [['Fireball', '#ff5a1f', Math.sqrt(Math.max(0, P.fireballMax(S.W, S.hob) ** 2 - S.hob ** 2))],
+      ['Everything flattened, 20 psi', '#0b0b0b', P.reach((d) => P.overpressure(S.W, d, S.hob), 20)], ['Most buildings collapse, 5 psi', '#6b625a', P.reach((d) => P.overpressure(S.W, d, S.hob), 5)],
+      ['Third-degree burns', '#c91a14', P.reach((d) => P.heatTotal(S.W, sl(d), S.hob, S.vis), lim[2])], ['Lethal radiation, 5 Gy', '#1f9d55', P.reach((d) => P.promptDose(S.W, sl(d)), 5)],
+      ['Windows break, 1 psi', '#c79a00', P.reach((d) => P.overpressure(S.W, d, S.hob), 1)]];
+  };
+  function sync(skip) {
+    const val = { yield: Math.round(((Math.log10(S.W) - Y0) / (Y1 - Y0)) * 1000), hob: S.hob, eye: S.eye, vis: S.vis, wind: S.wind, from: S.from, fov: S.fov, yaw: S.yaw, pit: S.pit, count: S.count };
+    for (const k in val) if (k !== skip) $(k).value = val[k];
+    $('labels').checked = S.labels; $('snd').checked = S.snd;
+    set('yieldOut', yieldText(S.W)); set('hobOut', S.hob ? `${S.hob} m` : 'on the ground');
+    set('hobNote', P.isGround(S.W, S.hob) ? 'The fireball touches the ground. It sucks up soil, which comes down as radioactive fallout.' : 'The fireball stays clear of the ground, so there is almost no local fallout.');
+    set('eyeOut', `${S.eye} m`); set('visOut', `${S.vis} km`); set('windOut', `${S.wind} km/h`); set('fromOut', `${S.from}° ${compass(S.from)}`);
+    set('fovOut', `${S.fov}°`); set('yawOut', `${S.yaw.toFixed(1)}°`); set('pitOut', `${S.pit.toFixed(1)}°`);
+    document.querySelectorAll('#places button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === S.place));
+    document.querySelectorAll('[data-roto]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.roto === S.roto));
+    document.querySelectorAll('[data-bg]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.bg === V.bg));
+    const tb = $('ranges').tBodies[0]; tb.textContent = '';
+    for (const [n, c, d] of EFFECTS()) { const r = tb.insertRow(), a = r.insertCell(), i = document.createElement('i'); i.style.background = c; a.append(i, n); r.insertCell().textContent = d ? km(d) : 'not on the ground'; }
+    const best = Object.entries(Status.PLACES).map(([k, p]) => { const s = Status.solve({ ...R, place: k }), a = Status.at(s, 14 * 86400); return `${p.name}: ${a.level === 4 ? `dead at ${clock(s.deathBy[1])}` : a.level === 3 ? 'alive in bad shape' : a.level === 2 ? 'injured' : 'fine'}`; });
+    set('future', `Two weeks later. ${best.join('. ')}.`);
+  }
+
+  /* ---------- camera, photo, sensors ---------- */
+  function setBg(bg) {
+    if (bg !== 'camera' && video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
+    V.bg = bg; set('camBtn', bg === 'camera' ? 'Stop camera' : 'Start camera');
+    if (bg !== 'demo' && V.sampleOn) { V.sampleOn = false; V.list = []; } if (bg === 'demo') demoCity();
+    if (bg === 'camera' && S.eye === 24) S.eye = 2; // 24 m is only the sample city's rooftop
+    V.dirty = true; sync();
+  }
+  async function startCamera() {
+    // iPhone only allows the motion question straight from a tap, so it goes first
+    let motion = Promise.resolve('granted');
+    try { if (window.DeviceOrientationEvent?.requestPermission) motion = DeviceOrientationEvent.requestPermission(); } catch (e) { motion = Promise.reject(e); }
+    motion = motion.catch(() => 'denied');
+    if (window.claude?.use) try { const pm = await Promise.race([claude.use('permissions'), new Promise((r) => setTimeout(r, 3000, null))]); await pm?.request(['camera', 'motion']); } catch { /* the calls below report it */ }
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('none');
+      const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      video.srcObject = s; await video.play().catch(() => {}); north = null; V.basis = null; setBg('camera'); shut();
+    } catch (e) {
+      toast(e.name === 'NotFoundError' ? 'No camera found on this device. Load a photo in View instead.' : 'The camera is not available here. Open this page in Safari or Chrome on your phone and allow the camera, or load a photo in View.', 9000); return;
+    }
+    addEventListener('deviceorientationabsolute', onOrient); addEventListener('deviceorientation', onOrient);
+    const m = await motion; lastEvent = 0;
+    setTimeout(() => toast(lastEvent ? 'Drag sideways to line the compass up with a landmark.' : m === 'granted' ? 'No motion sensor here. Drag to aim the explosion.' : 'Motion access was refused. Drag to aim the explosion.', 6000), 1500);
+    if (!V.placed && V.net !== false) locate(true);
+  }
+  $('camBtn').onclick = () => (V.bg === 'camera' ? setBg('demo') : startCamera());
+  $('photo').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { V.photo = await createImageBitmap(f); setBg('photo'); lookAtBomb(); shut(); toast('Drag the picture to place the explosion. Set the lens width in View if the size looks wrong.', 8000); } catch { toast('This picture could not be opened. Try a JPEG or PNG.'); } e.target.value = ''; };
+  let drag = null;
+  stage.onpointerdown = (e) => { if (e.target.closest('button')) return; drag = [e.clientX, e.clientY]; stage.setPointerCapture(e.pointerId); };
+  stage.onpointermove = (e) => {
+    if (!drag) return; const k = (2 * Math.atan(lens()[0])) / D / stage.clientWidth, dx = (e.clientX - drag[0]) * k, dy = (e.clientY - drag[1]) * k; drag = [e.clientX, e.clientY];
+    if (V.sensor && V.bg === 'camera') { S.yaw = clamp(S.yaw - dx, -180, 180); } else { V.follow = false; V.az = (V.az - dx + 360) % 360; V.el = clamp(V.el + dy, -40, 70); } V.uiDirty = true;
+  };
+  stage.onpointerup = stage.onpointercancel = () => { if (drag) { drag = null; save(); } };
+
+  /* ---------- map and place search ---------- */
+  let map, layers, tiles;
+  const TOWNS = [['Tel Aviv', 32.0853, 34.7818], ['Jaffa', 32.0535, 34.7525], ['Herzliya', 32.1663, 34.8436], ['Bat Yam', 32.0171, 34.7454], ['Petah Tikva', 32.0871, 34.8875], ['Rishon LeZion', 31.973, 34.7925], ['Netanya', 32.3215, 34.8532], ['Jerusalem', 31.7683, 35.2137], ['Haifa', 32.794, 34.9896], ['Ashdod', 31.8014, 34.6435], ['Beersheba', 31.2518, 34.7913]];
+  function initMap() {
+    if (map) return;
+    map = L.map('map', { zoomControl: true }).setView([S.me.lat, S.me.lon], 11);
+    tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
+    let ok = false; tiles.on('tileload', () => { ok = true; });
+    tiles.on('tileerror', () => { if (ok || V.noTiles) return; V.noTiles = true; set('mapNote', 'Map pictures are blocked on this page, so you see a plain chart. Paste coordinates or a full Google Maps link to set an exact place.'); for (const [n, a, b] of TOWNS) L.marker([a, b], { interactive: false, icon: L.divIcon({ className: 'town', html: n, iconSize: null }) }).addTo(map); });
+    layers = L.layerGroup().addTo(map);
+    map.on('click', (e) => { S[V.tap] = { lat: e.latlng.lat, lon: ((e.latlng.lng + 540) % 360) - 180 }; if (V.tap === 'me') moved(); else ground(); solve(); sync(); });
+    drawMap();
+  }
+  function drawMap() {
+    if (!map) return; layers.clearLayers();
+    const g = [S.gz.lat, S.gz.lon];
+    for (const [, c, d] of EFFECTS().sort((a, b) => b[2] - a[2])) if (d) L.circle(g, { radius: d, color: c, weight: 2, fillOpacity: 0.07, interactive: false }).addTo(layers);
+    for (const f of P.falloutContours(S.W, S.hob, S.wind)) if (f.rate >= 5 && f.rate < 1500) {
+      const pts = []; for (let i = 0; i < 48; i++) { const a = (i / 48) * 2 * Math.PI, x = f.len / 2 * (1 + Math.cos(a)), y = (f.wid / 2) * Math.sin(a); const p = move(move(S.gz, S.from + 180, x), S.from + 270, y); pts.push([p.lat, p.lon]); }
+      L.polygon(pts, { color: '#1f9d55', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(layers);
+    }
+    const pin = (k, t) => L.marker([S[k].lat, S[k].lon], { draggable: true, icon: L.divIcon({ className: '', html: `<div class="pin ${k}" style="width:34px;height:34px">${t}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).on('dragend', (e) => { const p = e.target.getLatLng(); S[k] = { lat: p.lat, lon: p.lng }; if (k === 'me') moved(); else ground(); solve(); sync(); }).addTo(layers);
+    pin('gz', 'B'); pin('me', 'Me');
+  }
+  const fit = () => map.fitBounds(L.latLngBounds([[S.gz.lat, S.gz.lon], [S.me.lat, S.me.lon]]).pad(0.6), { maxZoom: 14, animate: false });
+  const tap = (k) => { V.tap = k; $('setGz').setAttribute('aria-pressed', k === 'gz'); $('setMe').setAttribute('aria-pressed', k === 'me'); };
+  $('setGz').onclick = () => tap('gz'); $('setMe').onclick = () => tap('me');
+  function coords(s) { // plain coordinates or a full Google Maps link
+    const m = /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/.exec(s) || /[?&](?:q|ll|query|destination)=(-?\d+\.\d+)(?:,|%2C)\s*(-?\d+\.\d+)/i.exec(s) || /@(-?\d+\.\d+),(-?\d+\.\d+)/.exec(s) || /^\s*\(?(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)\)?\s*$/.exec(s);
+    return m && Math.abs(+m[1]) <= 85 && Math.abs(+m[2]) <= 180 ? { lat: +m[1], lon: +m[2] } : null;
+  }
+  $('find').onsubmit = async (e) => {
+    e.preventDefault(); const s = $('q').value.trim(); if (!s) return;
+    let p = coords(s);
+    if (!p && /goo\.gl/.test(s)) { set('mapNote', 'Short Google links hide the position. Open the link, then copy the coordinates or the full address-bar link.'); return; }
+    if (!p) {
+      const town = TOWNS.find((t) => t[0].toLowerCase() === s.toLowerCase()); if (town) p = { lat: town[1], lon: town[2] };
+      else try { const r = await (await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(s)}`)).json(); if (!r.length) { set('mapNote', `No place found for "${s}".`); return; } p = { lat: +r[0].lat, lon: +r[0].lon }; } catch { set('mapNote', 'Address search is not available on this page. Paste coordinates or a full Google Maps link.'); return; }
+    }
+    S[V.tap] = p; if (V.tap === 'me') moved(); else ground(); solve(); sync(); fit(); set('mapNote', V.tap === 'gz' ? 'Bomb placed.' : 'Your position is set.');
+  };
+  function locate(quiet) {
+    if (!navigator.geolocation) { if (!quiet) set('mapNote', 'GPS is not available here. Place yourself on the map.'); return; }
+    navigator.geolocation.getCurrentPosition((g) => { S.me = { lat: g.coords.latitude, lon: g.coords.longitude }; V.placed = true; moved(); solve(); sync(); if (map) fit(); toast(`GPS found you, accurate to ${Math.round(g.coords.accuracy)} m.`); },
+      () => { const m = 'GPS is not available here. Place yourself on the map, or paste your coordinates.'; set('mapNote', m); if (quiet) toast(m, 7000); }, { enableHighAccuracy: true, timeout: 12000 });
+  }
+  $('gps').onclick = () => locate(false);
+  $('ahead').onclick = () => { S.gz = move(S.me, lookAz(), clamp(R.d, 500, 60000)); ground(); solve(); sync(); fit(); };
+
+  /* ---------- live data: ground height, weather, buildings ---------- */
+  function moved() { V.placed = true; ground(); if (V.bg !== 'demo') loadBuildings(true); }
+  let gJob = 0;
+  async function ground() {
+    const j = ++gJob; V.altMe = V.altGz = 0;
+    try { const r = await (await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${S.me.lat.toFixed(4)},${S.gz.lat.toFixed(4)}&longitude=${S.me.lon.toFixed(4)},${S.gz.lon.toFixed(4)}`)).json(); if (j === gJob && r.elevation?.length === 2) { [V.altMe, V.altGz] = r.elevation.map((x) => +x || 0); change(); } } catch { /* flat ground */ }
+  }
+  $('weather').onclick = async (e) => {
+    e.target.textContent = 'Loading weather';
+    try {
+      const r = await (await fetch(`https://api.open-meteo.com/v1/forecast?latitude=${S.gz.lat.toFixed(2)}&longitude=${S.gz.lon.toFixed(2)}&hourly=wind_speed_500hPa,wind_direction_500hPa,visibility&forecast_days=1&timezone=UTC`)).json(), h = new Date().getUTCHours();
+      S.wind = clamp(Math.round(r.hourly.wind_speed_500hPa[h]), 3, 120); S.from = (Math.round(r.hourly.wind_direction_500hPa[h] / 5) * 5) % 360; if (r.hourly.visibility?.[h]) S.vis = clamp(Math.round(r.hourly.visibility[h] / 1000), 2, 60);
+      solve(); sync(); e.target.textContent = 'Live weather loaded';
+    } catch { e.target.textContent = 'Live weather is not available on this page'; }
+  };
+  function demoCity() { V.sampleOn = true; const [e, n] = offset(S.me, S.gz); V.list = Buildings.sample((Math.atan2(e, n) / D + 360) % 360); set('bldNote', 'This is an invented sample city. Real buildings load from OpenStreetMap when the app runs on its own web address.'); }
+  async function loadBuildings(quiet) {
+    const key = S.me.lat.toFixed(3) + S.me.lon.toFixed(3); if (quiet && V.listFor === key) return;
+    set('bldNote', 'Loading buildings.');
+    try { const l = await Buildings.fetchOSM(S.me.lat, S.me.lon, 700); if (V.bg === 'demo' && quiet) return; V.list = l; V.sampleOn = false; V.listFor = key; V.dirty = true; set('bldNote', `${l.length} buildings within 700 m, from OpenStreetMap contributors. Where the type or year is missing, the app guesses from size and country.`); }
+    catch { set('bldNote', 'Real buildings could not be loaded here. They need the version that runs on its own web address.'); }
+  }
+  $('loadB').onclick = () => loadBuildings(false);
+
+  /* ---------- go ---------- */
+  document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; });
+  demoCity(); solve(); lookAtBomb(); sync(); ui(Status.at(R, 0), view(), lens());
+  if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
+  window.NE = { S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
+  requestAnimationFrame(frame);
+}
