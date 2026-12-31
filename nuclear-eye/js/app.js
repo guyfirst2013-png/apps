@@ -114,7 +114,9 @@
     if (key !== declFor) { declFor = key; try { decl = geomagnetism.model(new Date(), { allowOutOfBoundsModel: true }).point([S.me.lat, S.me.lon]).decl; } catch { decl = 0; } }
     return decl;
   }
-  const view = () => (V.sensor && V.bg === 'camera' && V.basis ? basisAt(pictureTime()) : fromAngles(V.az, V.el));
+  const front = () => V.self && V.bg === 'camera'; // selfie: the front camera looks the other way and the screen shows it mirrored
+  const neg = (p) => p.map((k) => -k), flip = (c) => (front() ? { ...c, x: neg(c.x) } : c); // directions of the picture as the camera delivers it
+  const view = () => { if (!(V.sensor && V.bg === 'camera' && V.basis)) return fromAngles(V.az, V.el); const b = basisAt(pictureTime()); return V.self ? { x: b.x, y: b.y, z: neg(b.z) } : b; };
   const lookAz = () => { const z = view().z; return (Math.atan2(z[0], z[1]) / D + 360) % 360; };
   function lens(full) { // tangent of half the visible angle, allowing for the picture being cropped to the screen
     const bw = stage.clientWidth, bh = stage.clientHeight, src = V.bg === 'camera' ? video : V.bg === 'photo' ? V.photo : null;
@@ -207,7 +209,7 @@
     if (pic) {
       const src = V.bg === 'camera' ? video : V.photo, sw = src.videoWidth || src.width, sh = src.videoHeight || src.height;
       if (!sw) return maskC;
-      const k = Math.max(w / sw, h / sh); mc.drawImage(src, (w - sw * k) / 2, (h - sh * k) / 2, sw * k, sh * k);
+      const k = Math.max(w / sw, h / sh); if (front()) mc.setTransform(-1, 0, 0, 1, w, 0); mc.drawImage(src, (w - sw * k) / 2, (h - sh * k) / 2, sw * k, sh * k); mc.setTransform(1, 0, 0, 1, 0, 0);
       const im = mc.getImageData(0, 0, w, h), d = im.data, sky = new Uint8Array(w * h), q = [];
       const elev = (x, y) => { const u = ((x + 0.5) / w * 2 - 1) * tn[0], v = (1 - (y + 0.5) / h * 2) * tn[1]; return cam.z[2] + cam.x[2] * u + cam.y[2] * v; };
       // seeds: the smoothest, brightest pixels high above the horizon
@@ -260,7 +262,7 @@
         if (!keep) Sky.cv.width = Sky.cv.height = d.S;
         const im = g.createImageData(d.S, d.S), old = keep ? g.getImageData(0, 0, d.S, d.S).data : null;
         for (let i = 0; i < d.mask.length; i++) { const v = old ? d.mask[i] * 0.6 + old[i * 4] * 0.4 : d.mask[i]; im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
-        g.putImageData(im, 0, 0); Sky.view = Sky.sent; Sky.ms = d.ms; Sky.fails = 0;
+        g.putImageData(im, 0, 0); Sky.view = Sky.sent; Sky.ms = d.ms; Sky.fails = 0; Sky.stamp = (Sky.stamp || 0) + 1;
       };
     } catch (e) { Sky.state = 'failed'; Sky.err = String(e); }
   }
@@ -312,6 +314,48 @@
     createImageBitmap(src, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'medium' }).then((b) => { Sha.sent = sent; Sha.w.postMessage({ bitmap: b, id, t: sent.t, light: { dir: [dot(L, cam.x), dot(L, cam.y), dot(L, cam.z)], up: [cam.x[2], cam.y[2], cam.z[2]] } }, [b]); }).catch(() => { Sha.busy = false; Sha.photoDone = false; });
   }
 
+  /* ---------- selfie: bomb behind you, and your pose printed on the wall by the flash ---------- */
+  const Seg = Selfie.Seg, Me = { cv: Selfie.make(256, 256), view: null, last: 0, phase: 0 };
+  function selfMask(now) { // sky from the roto, the person on top in pure green. Indoors, without any sky, the explosion simply replaces the room
+    Seg.start();
+    if (Seg.state === 'ready' && !Seg.busy && now - Me.last > Math.max(60, Seg.ms * 0.8)) {
+      Me.last = now; const c = view(), at = { rot: V.rot || 0, x: neg(c.x), y: c.y, z: c.z };
+      Seg.cut(video).then((p) => {
+        if (!p || !front()) return;
+        const g = Me.cv.getContext('2d', { willReadFrequently: true });
+        if (Sky.stamp !== Me.sky) { Me.sky = Sky.stamp; const d = Sky.cv.getContext('2d').getImageData(0, 0, Sky.cv.width, Sky.cv.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i] > 128; Me.open = n / (d.length / 4) > 0.04; }
+        if (Me.open) g.drawImage(Sky.cv, 0, 0, 256, 256); else { g.fillStyle = '#ff0'; g.fillRect(0, 0, 256, 256); }
+        const q = p.getContext('2d'); q.globalCompositeOperation = 'source-in'; q.fillStyle = '#0f0'; q.fillRect(0, 0, 256, 256); g.drawImage(p, 0, 0); Me.view = at;
+      });
+    }
+    return Me.view && { cv: Me.cv, view: Me.view };
+  }
+  function framed(src, w, h) { // the camera picture as the screen shows it: cropped and mirrored
+    const c = Selfie.make(w, h), g = c.getContext('2d', { willReadFrequently: true }), sw = src.videoWidth || src.width, sh = src.videoHeight || src.height, vw = video.videoWidth, vh = video.videoHeight, k = Math.max(w / vw, h / vh);
+    g.translate(w, 0); g.scale(-1, 1); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, sw, sh, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k); return c;
+  }
+  const behindMe = () => { const off = norm(R.az - 13 - lookAz()); if (V.sensor) { S.yaw = norm(S.yaw + off); F.lock = true; hist.length = 0; aim(); } else { V.az = norm(V.az + off); V.el = 4; V.follow = false; } };
+  function selfieStep(now) {
+    const n = $('count3'), left = V.self && V.playing && V.t < 0 ? Math.ceil(-V.t) : 0; if (n.hidden === !!left) n.hidden = !left; if (left) set('count3', left > 99 ? '' : left);
+    if (!front()) { Me.phase = 0; return; }
+    if (V.t <= 0) { Me.phase = V.playing ? 1 : 0; return; }
+    if (Me.phase === 1) { // the flash: keep this pose
+      Me.phase = 2; Me.at = now; behindMe(); Me.poster = Me.shot = null;
+      const w = 900, h = Math.round((w * stage.clientHeight) / stage.clientWidth), full = Selfie.make(video.videoWidth, video.videoHeight); full.getContext('2d').drawImage(video, 0, 0);
+      const pose = framed(full, w, h), text = `${S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${km(R.d)}. ${new Date().toLocaleDateString('en-GB')}`;
+      (async () => { let cut = null; for (let i = 0; i < 40 && !cut && Seg.state !== 'failed'; i++) { cut = await Seg.cut(full); if (!cut) await new Promise((r) => setTimeout(r, 60)); } // the same picture, so pose and cutout match
+        if (cut) Me.poster = Selfie.print(pose, framed(cut, w, h), text); else toast('You could not be cut out of the picture this time. Try again with more light.'); })().catch((e) => { V.errs.push(String(e)); });
+    }
+  }
+  function selfieSnap(now, tn) { // right after drawing, while the pictures are still in memory
+    if (Me.phase === 2 && now - Me.at > 7000 && front()) {
+      Me.phase = 3; const w = stage.clientWidth * 2, h = stage.clientHeight * 2, c = framed(video, w, h), g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0);
+      if (!$('burn').hidden) g.drawImage($('burn'), 0, 0, w, h); if (gpu) g.drawImage($('gl'), 0, 0, w, h); Me.shot = c;
+    }
+    if (Me.phase === 3 && Me.poster && now - Me.at > 7600) { Me.phase = 4; showPrint('poster'); }
+  }
+  function showPrint(which) { const src = Me[which]; if (!src) return; Me.which = which; const c = $('printCv'); c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0); $('print').hidden = false; for (const b of document.querySelectorAll('[data-print]')) b.setAttribute('aria-pressed', b.dataset.print === which); }
+
   /* ---------- drawing one frame ---------- */
   let gpu = null, gpuErr = '';
   try { gpu = Render.create($('gl')); } catch (e) { gpuErr = String(e); console.error(e); }
@@ -333,10 +377,11 @@
       const v = $('speed').value;
       if (V.t <= 0) V.t = V.t + real >= 0 ? 1e-4 : V.t + real; // the countdown always runs in real time
       else if (v === 'sweep') V.t = tAt(Math.min(1, xAt(V.t) + dt / 40));
-      else V.t += real * +v;
+      else V.t += real * +v * (+v === 1 && Me.phase === 2 && now - Me.at > 1800 ? 5 : 1); // nobody holds a face for half a minute: the selfie gets its mushroom sooner
       if (V.t >= 14 * 86400) { V.t = 14 * 86400; V.playing = false; }
       V.uiDirty = true;
     }
+    selfieStep(now);
     const tn = lens(), t = V.t, live = t > 0, c = P.cloud(S.W, Math.max(t, 0), S.hob);
     if (V.follow && V.bg === 'demo') { // tilt up with the cloud until the person drags
       const topEl = Math.atan2(c.topNow / 1000 - R.cam[2], Math.hypot(R.d, c.R * 0.5) / 1000) / D, half = Math.atan(tn[1]) / D;
@@ -352,10 +397,12 @@
     const raw = clamp(Math.max(Math.log2(1 + rate / 2) / 7.5, pulse), 0, 1), flash = raw * P.lerp(1 / (1 + (t / 3) ** 2), 1, V.film);
     if (V.bg === 'demo') drawDemo(cam, tn, t, flash * (1 - V.film)); else if (V.bg === 'photo') drawPhoto(); else if (scene.width) scene.width = 0;
     const need = S.roto > 0; let mv = { x: cam.x, y: cam.y, z: cam.z, t: tn }, mask = maskC;
-    if (need && V.bg !== 'demo') { skyStart(); skyFeed(cam, now); }
+    if (need && V.bg !== 'demo') { skyStart(); skyFeed(flip(cam), now); }
     if (need && V.bg !== 'demo' && Sky.view) {
       mask = Sky.cv; const live2 = V.sensor && V.bg === 'camera'; // without sensors the picture and the mask stay together
       const f = lens(true); mv = live2 ? { ...turnZ(Sky.view, (V.rot || 0) - Sky.view.rot), t: f } : { x: cam.x, y: cam.y, z: cam.z, t: f };
+      if (front()) { const c = selfMask(now); if (c) { mask = c.cv; mv = { ...(live2 ? turnZ(c.view, (V.rot || 0) - c.view.rot) : flip(cam)), t: f }; } }
+      else if (!live2) mv = { ...flip(cam), t: f };
     } else if (need && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
     // scorched surroundings
     const sp = $('speed').value; V.anim = (V.anim || 0) + (V.playing ? dt * Math.min(1, sp === 'sweep' ? 1 : +sp) : 0);
@@ -363,14 +410,14 @@
     let shadow = null;
     if (burn && S.world && V.bg !== 'demo' && (V.bg !== 'camera' || video.videoWidth)) {
       if (Sky.state !== 'loading' || t > 0) shaStart(); // after the roto, so that the two do not fight over the line
-      if (t > -3 && (t !== 0 || V.bg === 'photo')) shaFeed(cam, now);
-      if (Sha.view) { const live2 = V.sensor && V.bg === 'camera', q = live2 ? turnZ(Sha.view, (V.rot || 0) - Sha.view.rot) : cam; shadow = { x: q.x, y: q.y, z: q.z, t: lens(true), cv: Sha.cv, stamp: Sha.stamp }; }
+      if (t > -3 && (t !== 0 || V.bg === 'photo')) shaFeed(flip(cam), now);
+      if (Sha.view) { const live2 = V.sensor && V.bg === 'camera', q = live2 ? turnZ(Sha.view, (V.rot || 0) - Sha.view.rot) : flip(cam); shadow = { x: q.x, y: q.y, z: q.z, t: lens(true), cv: Sha.cv, stamp: Sha.stamp }; }
     }
     const bs = burn && S.world && Burn.strength(P, R, t, S.world === 2), bc = $('burn');
     if (bs && (V.bg !== 'camera' || video.videoWidth)) {
       const f = lens(true), camera = V.bg === 'camera';
       V.burnW = clamp((V.burnW || 900) * (V.dtAvg > 0.05 ? 0.985 : V.dtAvg < 0.03 ? 1.005 : 1), 420, 1080); // lighter picture on weaker phones
-      burn.draw({ src: camera ? video : scene, uvk: camera ? [tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
+      burn.draw({ src: camera ? video : scene, uvk: camera ? [(front() ? -1 : 1) * tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
       if (bc.hidden) bc.hidden = false;
     } else if (!bc.hidden) bc.hidden = true;
     if (gpu) {
@@ -385,6 +432,7 @@
         film: V.film, floorZ: need && V.bg !== 'demo' ? (-R.d / 1000) * 0.045 : 0, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, roto: 1 - engulf,
       } : null, dt);
     }
+    selfieSnap(now, tn);
     if (st.hit && !wasHit && V.playing && R.psi > 0.08) boom();
     wasHit = st.hit;
     if (V.uiDirty || now - V.uiAt > 160) { ui(st, cam, tn); V.uiAt = now; V.uiDirty = false; }
@@ -471,7 +519,7 @@
   const toast = (m, ms = 5000) => { const e = $('toast'); e.textContent = m; e.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (e.hidden = true), ms); };
   $('play').onclick = () => {
     if (V.playing) V.playing = false;
-    else { if (V.t === 0 || V.t >= 14 * 86400) { V.t = -S.count / 1000; if (V.t === 0) V.t = 1e-4; wasHit = false; if (!V.sensor && Math.abs(norm(R.az - lookAz())) > 30) lookAtBomb(); } V.playing = true; try { audio ??= new AudioContext(); audio.resume(); } catch { /* none */ } }
+    else { if (V.t === 0 || V.t >= 14 * 86400) { V.t = -(front() ? Math.max(S.count, 5000) : S.count) / 1000; if (V.t === 0) V.t = 1e-4; wasHit = false; if (front()) { behindMe(); $('toast').hidden = true; } else if (!V.sensor && Math.abs(norm(R.az - lookAz())) > 30) lookAtBomb(); } V.playing = true; try { audio ??= new AudioContext(); audio.resume(); } catch { /* none */ } }
     V.uiDirty = true;
   };
   const scrub = $('scrub');
@@ -510,7 +558,7 @@
   for (const [k, p] of Object.entries(Status.PLACES)) { const b = document.createElement('button'); b.type = 'button'; b.textContent = p.name; b.dataset.k = k; b.onclick = () => { S.place = k; solve(); sync(); }; $('places').append(b); }
   document.querySelectorAll('[data-world]').forEach((b) => (b.onclick = () => { S.world = +b.dataset.world; save(); sync(); }));
   document.querySelectorAll('[data-roto]').forEach((b) => (b.onclick = () => { S.roto = +b.dataset.roto; save(); sync(); }));
-  document.querySelectorAll('[data-bg]').forEach((b) => (b.onclick = () => (b.dataset.bg === 'camera' ? startCamera() : b.dataset.bg === 'photo' ? $('photo').click() : setBg('demo'))));
+  document.querySelectorAll('[data-bg]').forEach((b) => (b.onclick = () => (b.dataset.bg === 'camera' ? startCamera(false) : b.dataset.bg === 'selfie' ? startCamera(true) : b.dataset.bg === 'photo' ? $('photo').click() : setBg('demo'))));
 
   const EFFECTS = () => {
     const sl = (d) => Math.hypot(d, S.hob), lim = P.burnLimits(S.W);
@@ -534,7 +582,7 @@
     document.querySelectorAll('#places button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === S.place));
     document.querySelectorAll('[data-world]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.world === S.world));
     document.querySelectorAll('[data-roto]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.roto === S.roto));
-    document.querySelectorAll('[data-bg]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.bg === V.bg));
+    document.querySelectorAll('[data-bg]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.bg === (front() ? 'selfie' : V.bg)));
     const tb = $('ranges').tBodies[0]; tb.textContent = '';
     for (const [n, c, d] of EFFECTS()) { const r = tb.insertRow(), a = r.insertCell(), i = document.createElement('i'); i.style.background = c; a.append(i, n); r.insertCell().textContent = d ? km(d) : 'not on the ground'; }
     const best = Object.entries(Status.PLACES).map(([k, p]) => { const s = Status.solve({ ...R, place: k }), a = Status.at(s, 14 * 86400); return `${p.name}: ${a.level === 4 ? `dead at ${clock(s.deathBy[1])}` : a.level === 3 ? 'alive in bad shape' : a.level === 2 ? 'injured' : 'fine'}`; });
@@ -547,11 +595,12 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 12', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 13', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
       `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
+      ...(Seg.state === 'off' ? [] : [`Selfie: ${Seg.state}, ${Math.round(Seg.ms)} ms${Seg.err ? `, ${Seg.err}` : ''}`]),
       `Shadows: ${Sha.state}${Sha.view ? `, ${Math.round(Sha.ms)} ms` : ''}${Sha.err ? `, ${Sha.err}` : ''}`,
       `Burning: ${burnErr ? `failed: ${burnErr.slice(0, 200)}` : burn ? `ok, ${$('burn').width} px` : 'missing'}`,
       `Errors: ${V.errs.slice(-3).join(' | ') || 'none'}`];
@@ -565,12 +614,12 @@
   /* ---------- camera, photo, sensors ---------- */
   function setBg(bg) {
     if (bg !== 'camera' && video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
-    skyReset(); V.bg = bg; set('camBtn', bg === 'camera' ? 'Stop camera' : 'Start camera');
+    skyReset(); V.bg = bg; set('camBtn', bg === 'camera' ? 'Stop' : 'Start camera'); set('selfBtn', front() ? 'Turn round' : 'Selfie'); if (bg !== 'camera') { V.self = false; stage.classList.remove('mirror'); }
     if (bg !== 'demo' && V.sampleOn) { V.sampleOn = false; V.list = []; } if (bg === 'demo') demoCity();
     if (bg === 'camera' && S.eye === 24) S.eye = 2; // 24 m is only the sample city's rooftop
     V.dirty = true; sync();
   }
-  async function startCamera() {
+  async function startCamera(self = false) {
     // iPhone only allows the motion question straight from a tap, so it goes first
     let motion = Promise.resolve('granted');
     try { if (window.DeviceOrientationEvent?.requestPermission) motion = DeviceOrientationEvent.requestPermission(true); } catch (e) { motion = Promise.reject(e); }
@@ -579,12 +628,14 @@
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('none');
       await Promise.race([motion, new Promise((r) => setTimeout(r, 15000))]); // one question at a time
-      let s;
-      try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
+      let s; if (video.srcObject) video.srcObject.getTracks().forEach((t) => t.stop()); // most phones open one camera at a time
+      try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: self ? 'user' : 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
       catch (e) { // some phones refuse the size or the lens: ask again for any camera
         if (e.name === 'NotAllowedError' || e.name === 'NotFoundError') throw e;
         s = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
       }
+      video.srcObject?.getTracks().forEach((t) => { if (!s.getTracks().includes(t)) t.stop(); });
+      V.self = self; Me.view = null; Me.phase = 0; stage.classList.toggle('mirror', self); if (self) { Seg.start(); if (V.t !== 0) { V.t = 0; V.playing = false; } }
       video.srcObject = s; await video.play().catch(() => {}); north = null; V.basis = null; V.sensor = false; V.warned = false; V.told = false; V.lockBy = null; S.yaw = 0; hist.length = 0; fuseReset(); pictureClock(); setBg('camera'); shut();
     } catch (e) {
       V.camErr = `${e.name}: ${e.message}`;
@@ -597,9 +648,16 @@
     }
     addEventListener('deviceorientationabsolute', onOrient); addEventListener('deviceorientation', onOrient);
     const m = await motion; V.motionState = m; lastEvent = 0;
-    setTimeout(() => toast(lastEvent ? (V.north ? 'Top left shows where the app thinks you are facing. If it is wrong, use Map > Fix direction.' : 'This phone gives no compass. Use Map > Fix direction to set it.') : m === 'granted' ? 'No motion sensor here. Drag to aim the explosion.' : 'Motion access was refused. Drag to aim the explosion.', 6000), 1500);
+    setTimeout(() => toast(V.self ? 'Press Detonate, make your face and hold it. The bomb goes off behind you after 5 seconds.' : lastEvent ? (V.north ? 'Top left shows where the app thinks you are facing. If it is wrong, use Map > Fix direction.' : 'This phone gives no compass. Use Map > Fix direction to set it.') : m === 'granted' ? 'No motion sensor here. Drag to aim the explosion.' : 'Motion access was refused. Drag to aim the explosion.', 6000), 1500);
     if (!V.manual) locate(true); // unless the person placed themselves by hand
   }
+  $('selfBtn').onclick = () => startCamera(!front());
+  document.querySelectorAll('[data-print]').forEach((b) => (b.onclick = () => showPrint(b.dataset.print)));
+  $('printBack').onclick = () => { $('print').hidden = true; };
+  $('printSave').onclick = () => $('printCv').toBlob(async (blob) => {
+    const f = new File([blob], Me.which === 'poster' ? 'nuclear-eye-shadow.jpg' : 'nuclear-eye-selfie.jpg', { type: 'image/jpeg' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000);
+  }, 'image/jpeg', 0.93);
   $('camBtn').onclick = () => (V.bg === 'camera' ? setBg('demo') : startCamera());
   $('photo').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { V.photo = await createImageBitmap(f); setBg('photo'); lookAtBomb(); shut(); toast('Drag the picture to place the explosion. Set the lens width in View if the size looks wrong.', 8000); } catch { toast('This picture could not be opened. Try a JPEG or PNG.'); } e.target.value = ''; };
   let drag = null;
@@ -710,6 +768,6 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; else if (V.bg === 'camera') { S.yaw = 0; north = null; hist.length = 0; fuseReset(); V.sensor = false; } });
   demoCity(); solve(); lookAtBomb(); sync(); if (stage.clientWidth && stage.clientHeight) ui(Status.at(R, 0), view(), lens());
   if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
-  window.NE = { locked, pictureTime, F, lookAz, Sky, Sha, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
+  window.NE = { locked, pictureTime, F, lookAz, Sky, Sha, Me, Seg, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
   requestAnimationFrame(frame);
 }

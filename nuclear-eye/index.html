@@ -11,8 +11,8 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="vendor/leaflet.css?v=12">
-<link rel="stylesheet" href="style.css?v=12">
+<link rel="stylesheet" href="vendor/leaflet.css?v=13">
+<link rel="stylesheet" href="style.css?v=13">
 </head>
 <body data-level="0">
 <main id="stage" aria-label="View of the explosion">
@@ -23,11 +23,13 @@
   <div id="tags"></div>
   <header>
     <button id="bearing" type="button" title="Open the map"></button>
-    <button id="camBtn" type="button">Start camera</button>
+    <span><button id="selfBtn" type="button">Selfie</button><button id="camBtn" type="button">Start camera</button></span>
   </header>
   <button id="lock" type="button" aria-pressed="false" hidden>Lock</button>
   <button id="turn" type="button" hidden></button>
   <div id="fix" hidden><i></i><div><p id="fixText"></p><button type="button" id="fixOk">Lined up</button><button type="button" id="fixNo">Cancel</button></div></div>
+  <b id="count3" hidden></b>
+  <div id="print" hidden><canvas id="printCv"></canvas><div><button type="button" data-print="poster">Shadow</button><button type="button" data-print="shot">Selfie</button><button type="button" id="printSave">Save</button><button type="button" id="printBack">Back</button></div></div>
   <p id="toast" role="status" hidden></p>
 </main>
 
@@ -99,7 +101,7 @@
   </div>
 
   <div data-page="look">
-    <div class="seg" role="group" aria-label="Background"><button type="button" data-bg="camera">Camera</button><button type="button" data-bg="photo">My photo</button><button type="button" data-bg="demo">Sample city</button></div>
+    <div class="seg" role="group" aria-label="Background"><button type="button" data-bg="camera">Camera</button><button type="button" data-bg="selfie">Selfie</button><button type="button" data-bg="photo">My photo</button><button type="button" data-bg="demo">Sample city</button></div>
     <input id="photo" type="file" accept="image/*" hidden>
     <div class="seg" id="rotoSeg" role="group" aria-label="Foreground masking"><button type="button" data-roto="0">No roto</button><button type="button" data-roto="1">Roto</button></div>
     <p class="note">The roto recognises the sky and keeps the explosion behind everything else: walls, trees, window frames. It runs on your phone, so no picture leaves it.</p>
@@ -119,14 +121,15 @@
     <pre id="checkOut" hidden></pre>
   </div>
 </section>
-<script src="vendor/leaflet.js?v=12"></script>
-<script src="vendor/geomag.js?v=12"></script>
-<script src="vendor/tile.js?v=12"></script>
-<script src="js/physics.js?v=12"></script>
-<script src="js/status.js?v=12"></script>
-<script src="js/buildings.js?v=12"></script>
-<script src="js/render.js?v=12"></script>
-<script src="js/burn.js?v=12"></script>
-<script src="js/app.js?v=12"></script>
+<script src="vendor/leaflet.js?v=13"></script>
+<script src="vendor/geomag.js?v=13"></script>
+<script src="vendor/tile.js?v=13"></script>
+<script src="js/physics.js?v=13"></script>
+<script src="js/status.js?v=13"></script>
+<script src="js/buildings.js?v=13"></script>
+<script src="js/render.js?v=13"></script>
+<script src="js/burn.js?v=13"></script>
+<script src="js/selfie.js?v=13"></script>
+<script src="js/app.js?v=13"></script>
 </body>
 </html>

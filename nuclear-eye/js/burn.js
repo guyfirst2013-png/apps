@@ -1,6 +1,6 @@
 /* NUCLEAR EYE: what the heat and the blast do to the place in the picture.
    Redraws the camera picture with scorching, burning plants, smoke and dust. Sky stays untouched, plants are found by colour.
-   Shadows printed by the flash come from sky/shadow.js. It works on scenery: nothing here looks for people. */
+   Shadows printed by the flash come from sky/shadow.js. It works on scenery. The person of a selfie is cut out and left alone. */
 (function (root) {
   const VS = `#version 300 es
   in vec2 a; out vec2 v; void main(){ v=a; gl_Position=vec4(a,0.,1.); }`;
@@ -12,7 +12,9 @@
   float n(vec2 p){ return texture(N,p).r; }
   vec3 cam(vec2 q){ return texture(C,q*uvk*.5+.5).rgb; }
   vec3 dir(vec2 q){ return normalize(Z+X*q.x*tn.x+Y*q.y*tn.y); }
-  float skyAt(vec2 q){ vec3 d=dir(q); vec2 m=vec2(dot(d,mX),dot(d,mY))/max(dot(d,mZ),.05)/mT; return useMask*smoothstep(.3,.7,texture(M,m*.5+.5).r); }
+  vec2 around(vec2 q){ // x: sky, y: the person of a selfie, painted pure green in the mask
+    vec3 d=dir(q); vec2 m=vec2(dot(d,mX),dot(d,mY))/max(dot(d,mZ),.05)/mT; vec3 t=texture(M,m*.5+.5).rgb; return useMask*smoothstep(.3,.7,vec2(t.b,t.g-t.r));
+  }
   vec3 shadowAt(vec2 q){ // x: shadow of something towards the bomb, y: surface faces the bomb, z: near enough to be sure
     vec3 d=dir(q); float f=dot(d,dZ); vec2 m=vec2(dot(d,dX),dot(d,dY))/max(f,.05)/dT; vec2 e=smoothstep(1.,.93,abs(m));
     return useSh*step(.1,f)*e.x*e.y*texture(D,m*.5+.5).rgb;
@@ -24,7 +26,7 @@
   float plantFast(vec2 q){ vec3 c=(cam(q)+cam(q+vec2(.010,.011)))*.5; float s=c.r+c.g+c.b; return smoothstep(.025,.11,(2.*c.g-c.r-c.b)/(s+.12))*smoothstep(-.012,.03,(c.g-c.b)/(s+.12))*(1.-smoothstep(2.,2.5,s)); }
   void main(){
     vec3 rd=dir(v), c=cam(v); vec2 w=vec2(atan(rd.x,rd.y),asin(rd.z)); // fixed to the world, not to the screen
-    float sky=skyAt(v), fg=1.-sky, pl=plant(v)*fg, L=dot(c,vec3(.3,.59,.11));
+    vec2 ar=around(v); float me=ar.y, sky=ar.x*(1.-me), fg=(1.-sky)*(1.-me), pl=plant(v)*fg, L=dot(c,vec3(.3,.59,.11));
     float big=n(w*.55), mid=n(w*2.1+.3), fine=n(w*7.3+.7);
     vec3 col=c;
     // plants dry out, turn brown, then black with ash
@@ -52,8 +54,8 @@
     // flames: every plant below this point sends fire up here
     if(k1.z>.01){
       float f=0.; vec2 sway=(vec2(n(w*3.+vec2(0.,-time*.35)),n(w*3.+vec2(.5,-time*.3)))-.5);
-      for(int i=0;i<5;i++){ float u=float(i)/4.; vec2 q=v-vec2(sway.x*.10*u,u*.17+.01); if(q.y<-1.) break;
-        f=max(f,plantFast(q)*(1.-skyAt(q))*(1.-u*.92)); }
+      for(int i=0;i<5;i++){ float u=float(i)/4.; vec2 q=v-vec2(sway.x*.10*u,u*.17+.01); if(q.y<-1.) break; vec2 aq=around(q);
+        f=max(f,plantFast(q)*(1.-aq.x)*(1.-aq.y)*(1.-u*.92)); }
       float a1=n(vec2(w.x*7.+sway.y*.2,w.y*2.8-time*.6)), a2=n(vec2(w.x*17.+sway.x*.5,w.y*6.5-time*1.25)+.4), a3=n(vec2(w.x*33.,w.y*14.-time*2.)+.8);
       float patchy=smoothstep(.38,.62,n(w*1.35+vec2(.2,time*.012))+k1.z*.12);
       float h=f*patchy*(a1*.7+a2*.5+a3*.18)*1.42-.46+(k1.z-1.)*.35; h=clamp(h*1.5,0.,1.)*(.62+.38*smoothstep(.25,.7,a2));
@@ -67,6 +69,7 @@
     col=mix(col,vec3(.78,.76,.73),clamp(k2.z*src*smoothstep(.42,.75,drift)*.8,0.,1.));
     col=mix(col,vec3(.17,.155,.145),clamp(k2.y*(.25+.75*low)*smoothstep(.34,.74,drift),0.,.85));
     col=mix(col,vec3(.50,.415,.32)*(.75+.4*drift),clamp(k2.x*(.55+.6*drift)*(.45+.55*max(low,fg)),0.,.95));
+    col=mix(col,c*(1.+k1.w*.35),me*(1.-.35*k2.x)); // whoever takes a selfie stays as they are
     o=vec4(clamp(col,0.,1.),1.);
   }`;
   function create(canvas) {
