@@ -5,10 +5,10 @@
   const unit = (a) => { const l = Math.hypot(...a) || 1; return a.map((k) => k / l); }, angle = (a, b) => Math.acos(Math.max(-1, Math.min(1, dot(a, b)))) / D;
   const square = (b) => { const z = unit(b.z), x = unit(cross(z, b.y)); return { x, y: cross(x, z), z }; }; // same handedness as the sensor directions
   const turn = (b, w) => { const m = (p, i, q, j, e, k) => [0, 1, 2].map((n) => p[n] * i + q[n] * j + e[n] * k); return square({ x: b.x, y: m(b.y, 1, b.x, -w[2], b.z, w[0]), z: m(b.z, 1, b.x, w[1], b.y, -w[0]) }); }; // w: small turn in the picture's own right, up and forward
-  function level(g, w, h) { // brightness against its surroundings, so that changing exposure does not matter
+  function level(g, w, h, calm = 24) { // brightness against its surroundings, so that changing exposure does not matter
     const r = 6, W = w + 1, S = new Float64Array(W * (h + 1)), o = new Float32Array(w * h); let q = 0;
     for (let y = 0; y < h; y++) { let s = 0; for (let x = 0; x < w; x++) { s += g[y * w + x]; S[(y + 1) * W + x + 1] = S[y * W + x + 1] + s; } }
-    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const a = Math.max(0, x - r), b = Math.min(w, x + r + 1), c = Math.max(0, y - r), d = Math.min(h, y + r + 1), m = (S[d * W + b] - S[c * W + b] - S[d * W + a] + S[c * W + a]) / ((b - a) * (d - c)), v = Math.max(-0.5, Math.min(0.5, (g[y * w + x] - m) / (m + 24))); o[y * w + x] = v; q += v * v; }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const a = Math.max(0, x - r), b = Math.min(w, x + r + 1), c = Math.max(0, y - r), d = Math.min(h, y + r + 1), m = (S[d * W + b] - S[c * W + b] - S[d * W + a] + S[c * W + a]) / ((b - a) * (d - c)), v = Math.max(-0.5, Math.min(0.5, (g[y * w + x] - m) / (m + calm))); o[y * w + x] = v; q += v * v; }
     return { d: o, w, h, tex: Math.sqrt(q / (w * h)) };
   }
   function half(g, w, h) { const W = w >> 1, H = h >> 1, o = new Float32Array(W * H); for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = 2 * y * w + 2 * x; o[y * W + x] = (g[i] + g[i + 1] + g[i + w] + g[i + w + 1]) / 4; } return o; }
@@ -44,22 +44,65 @@
     let best = null, at = null; for (let y = -9; y <= 9; y += 1.5) for (let x = -4.5; x <= 4.5; x += 1.5) { const c = turn(b, [x * D, y * D, 0]), q = fit(K, I, c, T, 'look'), v = q.seen > 0.3 ? q.score - Math.hypot(x, y) * 0.004 : -1; if (!best || v > best) { best = v; at = c; } }
     return fit(K, I, at, T, true);
   }
+  /* Night: lamps as fixed stars. Every bright point gets a place in the world. The direction in which most of them agree is the
+     true one, and reflections in the lens, which move the other way, find no company. */
+  function points(g, w, h) {
+    const o = [], N = w * h; let q = 0; for (let i = 0; i < N; i += 5) q += g[i]; const mean = q / Math.ceil(N / 5);
+    for (let y = 3; y < h - 3; y++) for (let x = 3; x < w - 3; x++) {
+      const i = y * w + x, v = g[i]; if (v < mean + 12 || v < g[i - 1] || v <= g[i + 1] || v < g[i - w] || v <= g[i + w] || v < g[i - w - 1] || v <= g[i + w + 1] || v < g[i - w + 1] || v <= g[i + w - 1]) continue;
+      const ring = (g[i - 3] + g[i + 3] + g[i - 3 * w] + g[i + 3 * w] + g[i - 2 - 2 * w] + g[i + 2 - 2 * w] + g[i - 2 + 2 * w] + g[i + 2 + 2 * w]) / 8, up = v - ring; if (up < 9 || up < 0.22 * v) continue;
+      let sx = 0, sy = 0, sw = 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const m = Math.max(0, g[i + b * w + a] - ring - up * 0.15); sx += m * a; sy += m * b; sw += m; }
+      o.push({ x: x + sx / sw, y: y + sy / sw, up });
+    }
+    o.sort((a, b) => b.up - a.up); const cx = (w - 1) / 2, cy = (h - 1) / 2; // a weaker point straight across the middle from a lamp is its reflection in the lens
+    return o.filter((p, i) => !(Math.hypot(p.x - cx, p.y - cy) > 5 && o.some((q, j) => j < i && Math.hypot(p.x - cx + q.x - cx, p.y - cy + q.y - cy) < 3.2))).slice(0, 36);
+  }
+  function stars(map, spots, b, T, w, h, range) {
+    const see = spots.map((s) => [((s.x + 0.5) / w * 2 - 1) * T[0], (1 - (s.y + 0.5) / h * 2) * T[1]]), old = [], pairs = [], R = Math.tan(range * D), tol = 0.0105;
+    for (const m of map) { const z = dot(m.d, b.z); if (z < 0.3) continue; const u = dot(m.d, b.x) / z, v = dot(m.d, b.y) / z; if (Math.abs(u) < T[0] + R && Math.abs(v) < T[1] + R) old.push([u, v, Math.min(m.n, 6)]); }
+    old.forEach((o, i) => see.forEach((c, j) => { const du = o[0] - c[0], dv = o[1] - c[1]; if (Math.hypot(du, dv) < R) pairs.push([du, dv, i, j, o[2]]); }));
+    let best = null; for (const p of pairs) { const seen = new Map(); for (const q of pairs) if (Math.abs(q[0] - p[0]) < tol && Math.abs(q[1] - p[1]) < tol) { const k = seen.get(q[3]); if (!k || k[4] < q[4]) seen.set(q[3], q); } const l = [...new Map([...seen.values()].map((q) => [q[2], q])).values()], v = l.reduce((a, q) => a + 0.5 + q[4] / 6, 0) - Math.hypot(p[0], p[1]) * 90; if (!best || v > best.v) best = { v, l }; }
+    if (!best || best.l.length < 2) return null;
+    // least squares for the small turn: right, up, and roll when there are enough lamps
+    let n = 0, a = 0, c = 0, sx = 0, sy = 0, sr = 0, sq = 0; for (const [du, dv, , j, k] of best.l) { const [x, y] = see[j]; n += k; a += du * k; c += dv * k; sx += x * k; sy += y * k; } a /= n; c /= n; sx /= n; sy /= n;
+    for (const [du, dv, , j, k] of best.l) { const [x, y] = see[j], X = x - sx, Y = y - sy; sr += k * (X * (dv - c) - Y * (du - a)); sq += k * (X * X + Y * Y); }
+    const roll = best.l.length > 3 ? Math.max(-0.03, Math.min(0.03, sr / (sq + 0.02 * n))) : 0; // du = w2 - roll y, dv = roll x - w1
+    return { b: turn(b, [-(c - roll * sx), a + roll * sy, roll]), votes: best.l.length, off: Math.hypot(a, c) / D };
+  }
   function create() {
     const cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true });
-    const T = { keys: [], fix: null, on: false, ms: 0, score: 0, lost: 0, resets: 0, moved: 0 };
+    const T = { keys: [], map: [], votes: 0, fix: null, on: false, ms: 0, score: 0, lost: 0, resets: 0, moved: 0 };
     // the correction, kept as the way from the sensor's view to the true one
     const rel = (a, b) => [a.x, a.y, a.z].map((p) => [dot(p, b.x), dot(p, b.y), dot(p, b.z)]), put = (m, b) => { const f = (r) => [0, 1, 2].map((i) => r[0] * b.x[i] + r[1] * b.y[i] + r[2] * b.z[i]); return square({ x: f(m[0]), y: f(m[1]), z: f(m[2]) }); };
-    T.reset = (all) => { T.keys = []; T.out = null; T.lost = 0; if (all) T.fix = null; T.on = false; };
+    T.reset = (all) => { T.keys = []; T.map = []; T.out = null; T.lost = 0; if (all) { T.fix = null; T.slow = null; } T.on = false; };
     T.apply = (b) => (T.fix ? put(T.fix, b) : b);
     /* src: camera picture, s: the sensor's view of it, tan: half width and height. Returns the true view. */
     T.step = (src, sw, sh, s, tan, speed, now) => {
       const t0 = performance.now(), w = sw < sh ? 96 : 168, h = Math.round(w * sh / sw / 4) * 4; if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; T.reset(true); }
-      g.drawImage(src, 0, 0, w, h); const p = g.getImageData(0, 0, w, h).data, g0 = new Float32Array(w * h); for (let i = 0; i < g0.length; i++) g0[i] = p[i * 4] * 0.3 + p[i * 4 + 1] * 0.59 + p[i * 4 + 2] * 0.11;
+      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, w, h); const p = g.getImageData(0, 0, w, h).data, g0 = new Float32Array(w * h); for (let i = 0; i < g0.length; i++) g0[i] = p[i * 4] * 0.3 + p[i * 4 + 1] * 0.59 + p[i * 4 + 2] * 0.11;
       let same = T.last?.length === g0.length && !!T.out; for (let i = 0; same && i < g0.length; i += 7) same = T.last[i] === g0[i]; if (same) return T.out; T.last = g0; // the camera has no new picture yet
-      const g1 = half(g0, w, h), g2 = half(g1, w >> 1, h >> 1), I = { lv: [level(g0, w, h), level(g1, w >> 1, h >> 1), level(g2, w >> 2, h >> 2)] }, guess = T.apply(s);
+      const g1 = half(g0, w, h), g2 = half(g1, w >> 1, h >> 1), md = Float32Array.from({ length: 400 }, (_, i) => g0[(i * 7919) % g0.length]).sort()[200], dark = (T.dark = md < (T.dark ? 50 : 40)), calm = dark ? 60 : 24, I = { lv: [level(g0, w, h, calm), level(g1, w >> 1, h >> 1, calm), level(g2, w >> 2, h >> 2, calm)] }, guess = T.apply(s);
       const key = (b) => { T.keys.push({ lv: I.lv, b, at: now }); if (T.keys.length > 48) T.keys.splice(1, 1); };
       let out = guess; T.tex = I.lv[1].tex; T.on = false;
-      if (!T.keys.length) { if (speed < 20 && T.tex > 0.02) { key(guess); T.on = true; T.score = 1; T.lost = 0; T.good = now; } }
+      if (dark) {
+        const spots = points(g0, w, h), first = !T.map.length; let r = first ? null : stars(T.map, spots, guess, tan, w, h, T.lost > 6 ? 11 : 6); if (r && (r.votes < 3 && r.off > 1.2 || r.votes < 4 && r.off > 3.5)) r = null;
+        T.votes = r ? r.votes : 0; T.score = r ? Math.min(1, 0.4 + r.votes * 0.08) : 0; if (!T.good) T.good = now;
+        if (r) { const r2 = stars(T.map, spots, r.b, tan, w, h, 1.2); if (r2 && r2.votes >= r.votes) r = r2; const k = r.votes > 3 ? 1 : 0.5, m = (p, q) => p.map((e, j) => e + (q[j] - e) * k); out = square({ x: guess.x, y: m(guess.y, r.b.y), z: m(guess.z, r.b.z) }); T.fix = rel(out, s); T.lost = 0; T.good = now; }
+        else if (!first) { // few lamps: the motion sensor leads and the dark picture may only nudge it
+          T.lost++; const near = T.keys.map((k) => [angle(k.b.z, guess.z), k]).sort((a, b) => a[0] - b[0])[0], q = near && near[0] < 25 && fit(near[1], I, guess, tan, false); if (q && q.score > 0.5 && q.seen > 0.35 && angle(q.b.z, guess.z) < 1.2) { const k = Math.min(0.5, (q.score - 0.45) * 1.5), m = (p, e) => p.map((v, j) => v + (e[j] - v) * k); out = square({ x: guess.x, y: m(guess.y, q.b.y), z: m(guess.z, q.b.z) }); T.fix = rel(out, s); T.score = q.score; } }
+        { // safety: the sensor drifts slowly. A correction that runs away means that the wrong points were followed
+          const f = rel(out, s); T.slow = T.slow ? T.slow.map((q, j) => q.map((e, i2) => e + (f[j][i2] - e) * 0.006)) : f; const calmView = put(T.slow, s);
+          T.away = angle(calmView.z, out.z) > 3 ? (T.away || 0) + 1 : 0; if (T.away > 25) { out = calmView; T.fix = rel(out, s); T.map = []; T.away = 0; T.resets++; }
+        }
+        T.on = true;
+        if (first || r || T.lost > 20) { // keep the map of lamps up to date
+          const hit = new Set(); for (const p of spots) { const c = [((p.x + 0.5) / w * 2 - 1) * tan[0], (1 - (p.y + 0.5) / h * 2) * tan[1]], d = unit([0, 1, 2].map((j) => out.z[j] + out.x[j] * c[0] + out.y[j] * c[1])); let bst = null, ba = 0.6; for (const m of T.map) { const a = angle(m.d, d); if (a < ba && !hit.has(m)) { ba = a; bst = m; } }
+            if (bst) { hit.add(bst); const k = Math.max(0.04, 1 / (bst.n + 1)); bst.d = unit(bst.d.map((e, j) => e + (d[j] - e) * k)); bst.n++; } else if (T.map.length < 160) { const m = { d, n: 1 }; T.map.push(m); hit.add(m); } }
+          T.map = T.map.filter((m) => { if (hit.has(m)) return true; const z = dot(m.d, out.z), u = dot(m.d, out.x) / z / tan[0], v = dot(m.d, out.y) / z / tan[1]; if (z > 0.3 && Math.abs(u) < 0.92 && Math.abs(v) < 0.92) m.n -= m.n > 8 ? 0.25 : 0.5; return m.n > 0; });
+        }
+        if (speed < 25 && (!T.keys.length || T.keys.every((k) => angle(k.b.z, out.z) > 9))) key(out);
+        if (T.lost > 60 && speed < 12 && spots.length > 5 && now - T.good > 6000) { T.reset(false); T.resets++; T.good = now; }
+      } else if (!T.keys.length) { if (speed < 20 && T.tex > 0.02) { key(guess); T.on = true; T.score = 1; T.lost = 0; T.good = now; } }
       else if (T.tex > 0.02) {
         const near = T.keys.map((k) => [angle(k.b.z, guess.z), k]).sort((a, b) => a[0] - b[0]);
         let r = fit(near[0][1], I, guess, tan, false), kk = near[0]; const poor = () => r.score < 0.62 || r.seen < 0.3 || angle(r.b.z, guess.z) > 4;

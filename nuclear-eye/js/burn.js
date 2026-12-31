@@ -6,7 +6,8 @@
   in vec2 a; out vec2 v; void main(){ v=a; gl_Position=vec4(a,0.,1.); }`;
   const FS = `#version 300 es
   precision highp float; in vec2 v; layout(location=0) out vec4 o;
-  uniform sampler2D C,M,N,D; uniform vec2 uvk,tn,mT,dT; uniform vec3 X,Y,Z,mX,mY,mZ,dX,dY,dZ; uniform float useMask,useSh,print,time,useMap; uniform int pass; uniform sampler2D Q0,Q1; // Q0, Q1: remembered surroundings
+  uniform sampler2D C,M,N,D; uniform vec2 uvk,tn,mT,dT; uniform vec3 X,Y,Z,mX,mY,mZ,dX,dY,dZ; uniform float useMask,useSh,print,time,useMap; uniform float dark; uniform sampler2D P; uniform vec3 pX,pY,pZ; uniform vec2 pT; // night: the stacked picture and its direction
+  uniform int pass; uniform sampler2D Q0,Q1; // Q0, Q1: remembered surroundings
   uniform vec4 k1; // scorch of plants, char of everything, fire, light of the fireball
   uniform vec4 k2; // dust, smoke, steam during the flash, ash
   float n(vec2 p){ return texture(N,p).r; }
@@ -21,15 +22,17 @@
   }
   float plant(vec2 q){ // green against red and blue, averaged so single leaves do not flicker
     vec3 c=(cam(q)*2.+cam(q+vec2(.012,.006))+cam(q-vec2(.012,.006))+cam(q+vec2(-.007,.013)))/5.;
-    float s=c.r+c.g+c.b; return smoothstep(.025,.11,(2.*c.g-c.r-c.b)/(s+.12))*smoothstep(-.012,.03,(c.g-c.b)/(s+.12))*(1.-smoothstep(2.,2.5,s));
+    float s=c.r+c.g+c.b; return smoothstep(.025,.11,(2.*c.g-c.r-c.b)/(s+.12))*smoothstep(-.012,.03,(c.g-c.b)/(s+.12))*smoothstep(.09,.24,s)*(1.-smoothstep(2.,2.5,s));
   }
   const float PI=3.14159265, TALL=2.2689; // the memory covers all round and 65 degrees up and down
   vec2 place(vec3 d){ return vec2(atan(d.x,d.y)/(2.*PI)+.5,asin(clamp(d.z,-1.,1.))/TALL+.5); }
   float plantFast(vec2 q){ vec3 c=(cam(q)+cam(q+vec2(.010,.011)))*.5; float s=c.r+c.g+c.b; return smoothstep(.025,.11,(2.*c.g-c.r-c.b)/(s+.12))*smoothstep(-.012,.03,(c.g-c.b)/(s+.12))*(1.-smoothstep(2.,2.5,s)); }
+  float green(vec3 c){ float s=c.r+c.g+c.b; return smoothstep(.16,.34,s)*smoothstep(.05,.15,(2.*c.g-c.r-c.b)/(s+.12))*smoothstep(-.012,.03,(c.g-c.b)/(s+.12))*(1.-smoothstep(1.9,2.4,s)); }
+  float plantNight(vec3 d){ float f=dot(d,pZ); if(f<.1) return 0.; vec2 m=vec2(dot(d,pX),dot(d,pY))/f/pT; if(max(abs(m.x),abs(m.y))>.95) return 0.; m=m*.5+.5; vec2 e=vec2(1./150.,0.); return green((texture(P,m).rgb*2.+texture(P,m+e).rgb+texture(P,m-e).rgb+texture(P,m+e.yx).rgb+texture(P,m-e.yx).rgb)/6.); }
   // a = sky, b = plant. What was seen a few times is kept for good, so nothing that turned black turns back
   vec2 known(vec2 q,bool fine){
     vec4 k=useMap>.5?textureLod(Q0,place(dir(q)),0.):vec4(0.); float s=min(k.a*4.,1.); vec2 l=k.rg;
-    if(s<1.){ vec2 n=vec2(around(q).x,fine?plant(q):plantFast(q)); l=mix(n,l,s); } return l;
+    if(s<1.){ vec2 n=vec2(around(q).x,dark>.5?0.:fine?plant(q):plantFast(q)); l=mix(n,l,s); } return l;
   }
   vec3 knownShadow(vec2 q){ // shadow, faces the bomb, sure
     vec4 k=useMap>.5?textureLod(Q1,place(dir(q)),0.):vec4(0.); float s=min(k.a*4.,1.); return s<1.?mix(shadowAt(q),k.rgb,s):k.rgb;
@@ -38,7 +41,7 @@
     vec3 d; float el=(v.y*.5+.5-.5)*TALL, az=v.x*PI; d=vec3(sin(az)*cos(el),cos(az)*cos(el),sin(el));
     float f=dot(d,Z); if(f<.1) discard; vec2 q=vec2(dot(d,X),dot(d,Y))/f/tn; if(max(abs(q.x),abs(q.y))>.95) discard;
     vec2 who=around(q); if(who.y>.2) discard; // people walk away, so they are not remembered
-    if(pass==1){ o=vec4(around(q).x,plant(q),0.,.2); return; }
+    if(pass==1){ o=vec4(around(q).x,dark>.5?plantNight(d):plant(q),0.,.2); return; }
     float g=dot(d,dZ); if(g<.1) discard; vec2 m=vec2(dot(d,dX),dot(d,dY))/g/dT; if(max(abs(m.x),abs(m.y))>.92) discard;
     o=vec4(texture(D,m*.5+.5).rgb,.2);
   }
@@ -85,9 +88,10 @@
     // steam while the flash cooks the surface, smoke from fires, dust after the blast
     float drift=n(w*vec2(.95493,.6)+vec2(time*.012,-time*.05))*.6+n(w*vec2(2.22817,1.5)+vec2(-time*.02,-time*.09))*.4;
     float low=1.-smoothstep(-.05,.42,w.y), src=max(fg,low*.6);
-    col=mix(col,vec3(.78,.76,.73),clamp(k2.z*src*smoothstep(.42,.75,drift)*.8,0.,1.));
-    col=mix(col,vec3(.17,.155,.145),clamp(k2.y*(.25+.75*low)*smoothstep(.34,.74,drift),0.,.85));
-    col=mix(col,vec3(.50,.415,.32)*(.75+.4*drift),clamp(k2.x*(.55+.6*drift)*(.45+.55*max(low,fg)),0.,.95));
+    float amb=mix(1.,.30+.25*k1.z+.6*k1.w,dark);
+    col=mix(col,vec3(.78,.76,.73)*amb,clamp(k2.z*src*smoothstep(.42,.75,drift)*.8,0.,1.));
+    col=mix(col,vec3(.17,.155,.145)*amb,clamp(k2.y*(.25+.75*low)*smoothstep(.34,.74,drift),0.,.85));
+    col=mix(col,vec3(.50,.415,.32)*amb*(.75+.4*drift),clamp(k2.x*(.55+.6*drift)*(.45+.55*max(low,fg)),0.,.95));
     col=mix(col,c*(1.+k1.w*.35),me*(1.-.35*k2.x)); // whoever takes a selfie stays as they are
     o=vec4(clamp(col,0.,1.),1.);
   }`;
@@ -99,7 +103,7 @@
     const a = gl.getAttribLocation(pr, 'a'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     const U = {}, u = (n) => (U[n] ??= gl.getUniformLocation(pr, n));
     const tex = (i, wrap) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, x] of [['MIN_FILTER', 'LINEAR'], ['MAG_FILTER', 'LINEAR'], ['WRAP_S', wrap], ['WRAP_T', wrap]]) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[x]); return t; };
-    tex(0, 'CLAMP_TO_EDGE'); tex(1, 'CLAMP_TO_EDGE'); tex(2, 'REPEAT'); tex(3, 'CLAMP_TO_EDGE');
+    tex(0, 'CLAMP_TO_EDGE'); tex(1, 'CLAMP_TO_EDGE'); tex(2, 'REPEAT'); tex(3, 'CLAMP_TO_EDGE'); tex(6, 'CLAMP_TO_EDGE');
     // the memory of the surroundings: two pictures of everything round the person, see known() in the shader
     const MW = 3072, MH = 1088, maps = [4, 5].map((i) => { const t = tex(i, 'REPEAT'); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, MW, MH); const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f }; });
     const wipe = () => { for (const m of maps) { gl.bindFramebuffer(gl.FRAMEBUFFER, m.f); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); } gl.bindFramebuffer(gl.FRAMEBUFFER, null); }; wipe();
@@ -110,7 +114,7 @@
       const b = new Uint8Array(S * S); for (let i = 0; i < b.length; i++) b[i] = Math.max(0, Math.min(255, ((d[i] - 0.5) * 2 + 0.5) * 255));
       gl.activeTexture(gl.TEXTURE2); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, b);
     }
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.uniform1i(u('C'), 0); gl.uniform1i(u('M'), 1); gl.uniform1i(u('N'), 2); gl.uniform1i(u('D'), 3); gl.uniform1i(u('Q0'), 4); gl.uniform1i(u('Q1'), 5); let shadowOf = null;
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.uniform1i(u('C'), 0); gl.uniform1i(u('M'), 1); gl.uniform1i(u('N'), 2); gl.uniform1i(u('D'), 3); gl.uniform1i(u('Q0'), 4); gl.uniform1i(u('Q1'), 5); gl.uniform1i(u('P'), 6); let shadowOf = null;
     gl.viewport(0, 0, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, 3);
     let sky0 = 0, sha0 = 0;
     const learn = (i) => { // blending: the more often a spot was seen, the less it changes, and after a few times not at all
@@ -126,8 +130,8 @@
       for (const k of ['X', 'Y', 'Z', 'mX', 'mY', 'mZ']) gl.uniform3fv(u(k), p[k]);
       for (const k of ['uvk', 'tn', 'mT']) gl.uniform2fv(u(k), p[k]);
       gl.uniform4fv(u('k1'), p.k1); gl.uniform4fv(u('k2'), p.k2); gl.uniform1f(u('useMask'), p.mask ? 1 : 0); gl.uniform1f(u('time'), p.time);
-      gl.uniform1f(u('useMap'), p.map ? 1 : 0);
-      if (p.map && p.steady) { if (p.mask && p.skyStamp !== sky0) { sky0 = p.skyStamp; learn(1); } if (q && q.stamp !== sha0) { sha0 = q.stamp; learn(2); } }
+      gl.uniform1f(u('useMap'), p.map ? 1 : 0); gl.uniform1f(u('dark'), p.night ? 1 : 0);
+      if (p.map && p.steady) { if (p.mask && p.skyStamp !== sky0) { sky0 = p.skyStamp; if (p.night) { gl.activeTexture(gl.TEXTURE6); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.night.cv); for (const k of ['X', 'Y', 'Z']) gl.uniform3fv(u('p' + k), p.night.view[k.toLowerCase()]); gl.uniform2fv(u('pT'), p.night.view.t); } learn(1); } if (q && q.stamp !== sha0) { sha0 = q.stamp; learn(2); } }
       gl.viewport(0, 0, w, h);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     } };
