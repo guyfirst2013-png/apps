@@ -7,7 +7,7 @@
   const xAt = (t) => { if (t <= TL[0][1]) return 0; let i = 0; while (i < TL.length - 2 && t > TL[i + 1][1]) i++; const [a, p] = TL[i], [b, q] = TL[i + 1]; return Math.min(1, a + ((b - a) * Math.log(t / p)) / Math.log(q / p)); };
   const S = Object.assign({
     W: 300, hob: 800, gz: { lat: 32.09, lon: 34.664 }, me: { lat: 32.0809, lon: 34.7806 }, eye: 24, place: 'open',
-    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto', lag: 40,
+    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto', lag: 40, world: 1,
   }, load());
   S.yaw = 0; // a direction fix belongs to one session only
   S.roto = S.roto ? 1 : 0; // older versions also had a map mask here
@@ -279,6 +279,8 @@
   /* ---------- drawing one frame ---------- */
   let gpu = null, gpuErr = '';
   try { gpu = Render.create($('gl')); } catch (e) { gpuErr = String(e); console.error(e); }
+  let burn = null, burnErr = '';
+  try { burn = Burn.create($('burn')); } catch (e) { burnErr = String(e); console.error(e); }
   let last = performance.now(), wasHit = false;
   // The loop always goes on: a failed frame is noted and the next one is drawn. Opened from its icon, the app can run before the window has a size.
   function frame(now) {
@@ -319,6 +321,16 @@
       mask = Sky.cv; const live2 = V.sensor && V.bg === 'camera'; // without sensors the picture and the mask stay together
       const f = lens(true); mv = live2 ? { ...turnZ(Sky.view, (V.rot || 0) - Sky.view.rot), t: f } : { x: cam.x, y: cam.y, z: cam.z, t: f };
     } else if (need && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
+    // scorched surroundings
+    const sp = $('speed').value; V.anim = (V.anim || 0) + (V.playing ? dt * Math.min(1, sp === 'sweep' ? 1 : +sp) : 0);
+    if (burn && burn.lost()) { burn = null; burnErr = 'graphics were reset'; }
+    const bs = burn && S.world && Burn.strength(P, R, t, S.world === 2), bc = $('burn');
+    if (bs && (V.bg !== 'camera' || video.videoWidth)) {
+      const f = lens(true), camera = V.bg === 'camera';
+      V.burnW = clamp((V.burnW || 900) * (V.dtAvg > 0.05 ? 0.985 : V.dtAvg < 0.03 ? 1.005 : 1), 420, 1080); // lighter picture on weaker phones
+      burn.draw({ src: camera ? video : scene, uvk: camera ? [tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, maxW: Math.round(V.burnW / 30) * 30, ...bs });
+      if (bc.hidden) bc.hidden = false;
+    } else if (!bc.hidden) bc.hidden = true;
     if (gpu) {
       const heat = live ? 1.35 * Math.exp((-1.7 * t) / c.cool) : 0, cl = Math.exp(-Math.pow(t / (c.tau * 0.25), 2) * 0.2);
       const shockR = P.shockRadius(S.W, Math.max(t, 0)) / 1000, engulf = clamp((Math.max(c.R, c.stemR * 3.5) / Math.max(R.d, 1) - 0.8) * 4, 0, 1);
@@ -454,6 +466,7 @@
   $('count').onchange = (e) => { S.count = clamp(+e.target.value || 0, 0, 600000); save(); };
   $('labels').onchange = (e) => { S.labels = e.target.checked; save(); V.uiDirty = true; }; $('snd').onchange = (e) => { S.snd = e.target.checked; save(); };
   for (const [k, p] of Object.entries(Status.PLACES)) { const b = document.createElement('button'); b.type = 'button'; b.textContent = p.name; b.dataset.k = k; b.onclick = () => { S.place = k; solve(); sync(); }; $('places').append(b); }
+  document.querySelectorAll('[data-world]').forEach((b) => (b.onclick = () => { S.world = +b.dataset.world; save(); sync(); }));
   document.querySelectorAll('[data-roto]').forEach((b) => (b.onclick = () => { S.roto = +b.dataset.roto; save(); sync(); }));
   document.querySelectorAll('[data-bg]').forEach((b) => (b.onclick = () => (b.dataset.bg === 'camera' ? startCamera() : b.dataset.bg === 'photo' ? $('photo').click() : setBg('demo'))));
 
@@ -477,6 +490,7 @@
     set('eyeOut', `${S.eye} m`); set('visOut', `${S.vis} km`); set('windOut', `${S.wind} km/h`); set('fromOut', `${S.from}° ${compass(S.from)}`);
     set('fovOut', `${S.fov}°`); set('lagOut', `${S.lag} ms`); set('yawOut', `${S.yaw.toFixed(1)}°`); set('pitOut', `${S.pit.toFixed(1)}°`);
     document.querySelectorAll('#places button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === S.place));
+    document.querySelectorAll('[data-world]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.world === S.world));
     document.querySelectorAll('[data-roto]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.roto === S.roto));
     document.querySelectorAll('[data-bg]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.bg === V.bg));
     const tb = $('ranges').tBodies[0]; tb.textContent = '';
@@ -491,11 +505,12 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 10', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 11', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
       `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
+      `Burning: ${burnErr ? `failed: ${burnErr.slice(0, 200)}` : burn ? `ok, ${$('burn').width} px` : 'missing'}`,
       `Errors: ${V.errs.slice(-3).join(' | ') || 'none'}`];
     $('checkOut').textContent = lines.join('\n'); $('checkOut').hidden = $('checkCopy').hidden = false;
   }

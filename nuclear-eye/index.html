@@ -11,13 +11,14 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="vendor/leaflet.css?v=10">
-<link rel="stylesheet" href="style.css?v=10">
+<link rel="stylesheet" href="vendor/leaflet.css?v=11">
+<link rel="stylesheet" href="style.css?v=11">
 </head>
 <body data-level="0">
 <main id="stage" aria-label="View of the explosion">
   <video id="video" playsinline muted autoplay></video>
   <canvas id="scene"></canvas>
+  <canvas id="burn" hidden></canvas>
   <canvas id="gl"></canvas>
   <div id="tags"></div>
   <header>
@@ -102,6 +103,8 @@
     <input id="photo" type="file" accept="image/*" hidden>
     <div class="seg" id="rotoSeg" role="group" aria-label="Foreground masking"><button type="button" data-roto="0">No roto</button><button type="button" data-roto="1">Roto</button></div>
     <p class="note">The roto recognises the sky and keeps the explosion behind everything else: walls, trees, window frames. It runs on your phone, so no picture leaves it.</p>
+    <div class="seg" role="group" aria-label="Burning surroundings"><button type="button" data-world="0">No burning</button><button type="button" data-world="1">Realistic</button><button type="button" data-world="2">Burn it all</button></div>
+    <p class="note">Scorches what the camera sees: plants brown and catch fire, walls and ground turn sooty, dust arrives with the blast. Realistic uses the heat and blast that reach you here. Burn it all shows it at full strength at any distance.</p>
     <div class="seg" role="group" aria-label="Brightness of the flash"><button type="button" data-eye="auto">Auto</button><button type="button" data-eye="eye">Bare eyes</button><button type="button" data-eye="film">Dark filter</button></div>
     <p class="note">Bare eyes shows the blinding flash. The dark filter shows the fireball itself, like test footage. Auto uses bare eyes in real time and the filter in slow motion or when you scrub.</p>
     <label class="f">Lens width <output id="fovOut"></output><input id="fov" type="range" min="40" max="110" step="1"></label>
@@ -116,13 +119,14 @@
     <pre id="checkOut" hidden></pre>
   </div>
 </section>
-<script src="vendor/leaflet.js?v=10"></script>
-<script src="vendor/geomag.js?v=10"></script>
-<script src="vendor/tile.js?v=10"></script>
-<script src="js/physics.js?v=10"></script>
-<script src="js/status.js?v=10"></script>
-<script src="js/buildings.js?v=10"></script>
-<script src="js/render.js?v=10"></script>
-<script src="js/app.js?v=10"></script>
+<script src="vendor/leaflet.js?v=11"></script>
+<script src="vendor/geomag.js?v=11"></script>
+<script src="vendor/tile.js?v=11"></script>
+<script src="js/physics.js?v=11"></script>
+<script src="js/status.js?v=11"></script>
+<script src="js/buildings.js?v=11"></script>
+<script src="js/render.js?v=11"></script>
+<script src="js/burn.js?v=11"></script>
+<script src="js/app.js?v=11"></script>
 </body>
 </html>
