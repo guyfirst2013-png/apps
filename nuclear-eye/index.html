@@ -11,8 +11,8 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="vendor/leaflet.css?v=3">
-<link rel="stylesheet" href="style.css?v=3">
+<link rel="stylesheet" href="vendor/leaflet.css?v=4">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body data-level="0">
 <main id="stage" aria-label="View of the explosion">
@@ -102,15 +102,17 @@
     <label class="check"><input id="labels" type="checkbox" checked> Show building labels in the view</label>
     <label class="check"><input id="snd" type="checkbox" checked> Sound and shaking when the blast arrives</label>
     <p class="note">If the explosion sits left or right of where it should be, drag sideways on the picture until it lines up with a landmark.</p>
+    <div class="chips"><button type="button" id="check">Phone check</button><button type="button" id="checkCopy" hidden>Copy the result</button></div>
+    <pre id="checkOut" hidden></pre>
   </div>
 </section>
-<script src="vendor/leaflet.js?v=3"></script>
-<script src="vendor/geomag.js?v=3"></script>
-<script src="vendor/tile.js?v=3"></script>
-<script src="js/physics.js?v=3"></script>
-<script src="js/status.js?v=3"></script>
-<script src="js/buildings.js?v=3"></script>
-<script src="js/render.js?v=3"></script>
-<script src="js/app.js?v=3"></script>
+<script src="vendor/leaflet.js?v=4"></script>
+<script src="vendor/geomag.js?v=4"></script>
+<script src="vendor/tile.js?v=4"></script>
+<script src="js/physics.js?v=4"></script>
+<script src="js/status.js?v=4"></script>
+<script src="js/buildings.js?v=4"></script>
+<script src="js/render.js?v=4"></script>
+<script src="js/app.js?v=4"></script>
 </body>
 </html>

@@ -7,7 +7,8 @@
     vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 2, labels: true, snd: true, count: 0,
   }, load());
   // bg: demo | camera | photo. alt: ground height above sea, when known
-  const V = { t: 0, playing: false, started: false, bg: 'demo', az: 0, el: 6, basis: null, sensor: false, list: [], listFor: null, altMe: 0, altGz: 0, tap: 'gz', dirty: true };
+  const V = { t: 0, playing: false, started: false, bg: 'demo', az: 0, el: 6, basis: null, sensor: false, list: [], listFor: null, altMe: 0, altGz: 0, tap: 'gz', dirty: true, errs: [] };
+  addEventListener('error', (e) => V.errs.push(`${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`)); addEventListener('unhandledrejection', (e) => V.errs.push(String(e.reason)));
   function load() { try { return JSON.parse(localStorage.getItem('nuclear-eye') || '{}'); } catch { return {}; } }
   function save() { try { localStorage.setItem('nuclear-eye', JSON.stringify(S)); } catch { /* private mode */ } }
 
@@ -197,6 +198,7 @@
   let last = performance.now(), wasHit = false;
   function frame(now) {
     const dt = Math.min(0.25, (now - last) / 1000); last = now;
+    V.dtAvg = V.dtAvg ? V.dtAvg * 0.95 + dt * 0.05 : dt;
     if (V.dirty) solve();
     if (now - sunAt > 20000) { sun = sunPos(); sunAt = now; }
     if (V.playing) {
@@ -373,6 +375,24 @@
     set('future', `Two weeks later. ${best.join('. ')}.`);
   }
 
+  /* ---------- phone check: a short text a person can copy and send ---------- */
+  const inApp = /; wv\)|FBAN|FBAV|Instagram|Line\/|MicroMessenger/.test(navigator.userAgent);
+  async function phoneCheck() {
+    const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
+    let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
+    try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
+    const lines = ['Nuclear Eye phone check, version 4', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+      `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
+      `Compass: ${V.sensor ? 'working' : 'no signal'}${V.absolute ? ', absolute' : ''}, permission ${V.motionState || 'not asked'}`,
+      `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
+      `Errors: ${V.errs.slice(-3).join(' | ') || 'none'}`];
+    $('checkOut').textContent = lines.join('\n'); $('checkOut').hidden = $('checkCopy').hidden = false;
+  }
+  $('check').onclick = phoneCheck;
+  $('checkCopy').onclick = async (e) => { try { await navigator.clipboard.writeText($('checkOut').textContent); e.target.textContent = 'Copied'; } catch { e.target.textContent = 'Select the text and copy it'; } };
+  $('gl').addEventListener('webglcontextlost', (e) => { e.preventDefault(); V.lost = true; });
+  $('gl').addEventListener('webglcontextrestored', () => { try { gpu = Render.create($('gl')); } catch (e) { gpu = null; gpuErr = String(e); } });
+
   /* ---------- camera, photo, sensors ---------- */
   function setBg(bg) {
     if (bg !== 'camera' && video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
@@ -389,13 +409,25 @@
     if (window.claude?.use) try { const pm = await Promise.race([claude.use('permissions'), new Promise((r) => setTimeout(r, 3000, null))]); await pm?.request(['camera', 'motion']); } catch { /* the calls below report it */ }
     try {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('none');
-      const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+      await Promise.race([motion, new Promise((r) => setTimeout(r, 15000))]); // one question at a time
+      let s;
+      try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
+      catch (e) { // some phones refuse the size or the lens: ask again for any camera
+        if (e.name === 'NotAllowedError' || e.name === 'NotFoundError') throw e;
+        s = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
+      }
       video.srcObject = s; await video.play().catch(() => {}); north = null; V.basis = null; setBg('camera'); shut();
     } catch (e) {
-      toast(e.name === 'NotFoundError' ? 'No camera found on this device. Load a photo in View instead.' : 'The camera is not available here. Open this page in Safari or Chrome on your phone and allow the camera, or load a photo in View.', 9000); return;
+      V.camErr = `${e.name}: ${e.message}`;
+      toast(window.claude?.use ? 'The camera is not available here. Open this page in Safari or Chrome on your phone and allow the camera, or load a photo in View.'
+        : inApp ? 'This page is open inside another app, which blocks the camera. Open the link in Chrome itself.'
+        : e.name === 'NotAllowedError' ? 'The camera is blocked. In Chrome, tap the icon left of the address, then Permissions, and allow Camera. Also check that Android allows Chrome to use the camera.'
+        : e.name === 'NotFoundError' ? 'No camera found on this device. Load a photo in View instead.'
+        : e.name === 'NotReadableError' ? 'Another app is using the camera. Close it and press Start camera again.'
+        : `The camera did not start (${e.name}). Run the phone check in View and send the result.`, 14000); return;
     }
     addEventListener('deviceorientationabsolute', onOrient); addEventListener('deviceorientation', onOrient);
-    const m = await motion; lastEvent = 0;
+    const m = await motion; V.motionState = m; lastEvent = 0;
     setTimeout(() => toast(lastEvent ? 'Drag sideways to line the compass up with a landmark.' : m === 'granted' ? 'No motion sensor here. Drag to aim the explosion.' : 'Motion access was refused. Drag to aim the explosion.', 6000), 1500);
     if (!V.placed && V.net !== false) locate(true);
   }

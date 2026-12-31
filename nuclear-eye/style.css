@@ -77,3 +77,4 @@ td{padding:7px 0;border-top:1px solid var(--line)}td:last-child{text-align:end;f
 }
 @media (orientation:landscape) and (max-height:480px){h1{font-size:25px}#status{min-height:88px}#panel{gap:7px}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+#checkOut{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.45;user-select:text;background:var(--fill);padding:12px;border-radius:6px}
