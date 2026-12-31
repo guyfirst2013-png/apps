@@ -239,7 +239,13 @@
   let gpu = null, gpuErr = '';
   try { gpu = Render.create($('gl')); } catch (e) { gpuErr = String(e); console.error(e); }
   let last = performance.now(), wasHit = false;
+  // The loop always goes on: a failed frame is noted and the next one is drawn. Opened from its icon, the app can run before the window has a size.
   function frame(now) {
+    requestAnimationFrame(frame);
+    if (!stage.clientWidth || !stage.clientHeight) { last = now; return; }
+    try { drawFrame(now); } catch (e) { const m = String(e); if (V.errs[V.errs.length - 1] !== m) { V.errs.push(m); console.error(e); } }
+  }
+  function drawFrame(now) {
     const dt = Math.min(0.25, (now - last) / 1000); last = now;
     V.dtAvg = V.dtAvg ? V.dtAvg * 0.95 + dt * 0.05 : dt;
     if (V.dirty) solve();
@@ -286,7 +292,6 @@
     if (st.hit && !wasHit && V.playing && R.psi > 0.08) boom();
     wasHit = st.hit;
     if (V.uiDirty || now - V.uiAt > 160) { ui(st, cam, tn); V.uiAt = now; V.uiDirty = false; }
-    requestAnimationFrame(frame);
   }
   let audio;
   function boom() {
@@ -438,7 +443,7 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 6', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 7', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? 'working' : 'no signal'}${V.absolute ? ', absolute' : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
@@ -574,7 +579,7 @@
 
   /* ---------- go ---------- */
   document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; });
-  demoCity(); solve(); lookAtBomb(); sync(); ui(Status.at(R, 0), view(), lens());
+  demoCity(); solve(); lookAtBomb(); sync(); if (stage.clientWidth && stage.clientHeight) ui(Status.at(R, 0), view(), lens());
   if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
   window.NE = { Sky, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
   requestAnimationFrame(frame);
