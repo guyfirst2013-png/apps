@@ -1,6 +1,6 @@
 """Build a standalone Hit me (no Claude needed) from the artifact's index.html.
 Usage:
-  python3 tools/build_hitme_app.py /path/to/index.html                 -> gym/  (wife's copy)
+  python3 tools/build_hitme_app.py /path/to/index.html                 -> gym/  (standard version)
   python3 tools/build_hitme_app.py /path/to/index.html knee '{"rehab":true,"key":"hitme.knee.v1"}'
 Adds manifest/icon/service-worker tags (+ optional window.HITME_CFG), strips the artifact thumbnail, bumps sw.js cache."""
 import sys, re, pathlib, time
