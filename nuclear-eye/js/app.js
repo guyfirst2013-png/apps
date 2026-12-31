@@ -7,7 +7,7 @@
   const xAt = (t) => { if (t <= TL[0][1]) return 0; let i = 0; while (i < TL.length - 2 && t > TL[i + 1][1]) i++; const [a, p] = TL[i], [b, q] = TL[i + 1]; return Math.min(1, a + ((b - a) * Math.log(t / p)) / Math.log(q / p)); };
   const S = Object.assign({
     W: 300, hob: 800, gz: { lat: 32.09, lon: 34.664 }, me: { lat: 32.0809, lon: 34.7806 }, eye: 24, place: 'open',
-    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto', lag: 40, world: 1,
+    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto', lag: 40, world: 1, selfD: 6000,
   }, load());
   S.yaw = 0; // a direction fix belongs to one session only
   S.roto = S.roto ? 1 : 0; // older versions also had a map mask here
@@ -27,11 +27,11 @@
   const compass = (a) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((a % 360) + 360) % 360) / 45) % 8];
   let R; // solved scenario
   function solve() {
-    const [e, n] = offset(S.gz, S.me);
-    R = Status.solve({ W: S.W, h: S.hob, east: e, north: n, up: S.eye + V.altMe - V.altGz, vis: S.vis, windKmh: S.wind, windFrom: S.from, place: S.place });
+    const me = V.self && V.bg === 'camera', [e, n] = me ? [-S.selfD, 0] : offset(S.gz, S.me), rise = me ? 0 : V.altMe - V.altGz; // a selfie needs no map: only yield, height and distance
+    R = Status.solve({ W: S.W, h: S.hob, east: e, north: n, up: S.eye + rise, vis: S.vis, windKmh: S.wind, windFrom: S.from, place: S.place });
     R.az = (Math.atan2(-e, -n) / D + 360) % 360; // direction from me to ground zero
     const drop = (R.d * R.d) / (2 * 7.43e6); // earth curvature with normal refraction
-    R.cam = [e / 1000, n / 1000, (Math.max(1.6, S.eye + 1.6) + V.altMe - V.altGz - drop) / 1000];
+    R.cam = [e / 1000, n / 1000, (Math.max(1.6, S.eye + 1.6) + rise - drop) / 1000];
     Buildings.prepare(V.list, R);
     V.dirty = false; V.uiDirty = true; save(); marks(); drawMap();
   }
@@ -494,7 +494,7 @@
     if (!locked() && V.later) { const l = V.later; V.later = null; l.forEach((fn) => fn()); }
     if (V.t === 0 && V.lockBy === false) V.lockBy = null;
     const off = norm(R.az - lookAz()), half = Math.atan(tn[0]) / D;
-    set('bearing', `${S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${km(R.d)} ${compass(R.az)}${V.sensor && V.bg === 'camera' ? (V.north ? `\nYou face ${compass(lookAz())} ${Math.round(lookAz())}°` : '\nNo compass. Fix direction') : ''}`);
+    set('bearing', `${S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${front() ? `${km(R.d)} behind you` : `${km(R.d)} ${compass(R.az)}`}${!front() && V.sensor && V.bg === 'camera' ? (V.north ? `\nYou face ${compass(lookAz())} ${Math.round(lookAz())}°` : '\nNo compass. Fix direction') : ''}`);
     if (!$('sheet').hidden && V.page === 'map') cone(tn);
     if (V.bg === 'camera' && V.sensor && F.dev > 14 && !F.lock && F.n > 200 && !V.warned) { V.warned = true; toast('The compass is unsteady. Move the phone in a figure 8, away from metal and magnets, or use Map > Fix direction.', 9000); }
     const tr = $('turn'); tr.hidden = Math.abs(off) < half * 0.95;
@@ -548,7 +548,7 @@
   }
   const shut = () => { $('sheet').hidden = true; };
   document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => open(b.dataset.tab)));
-  $('close').onclick = shut; $('bearing').onclick = () => open('map'); addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
+  $('close').onclick = shut; $('bearing').onclick = () => open(front() ? 'bomb' : 'map'); addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
   const lookAtBomb = () => { V.az = R.az; V.el = 7; V.follow = true; };
   $('lock').onclick = () => { V.lockBy = !locked(); V.told = false; V.uiDirty = true; toast(V.lockBy ? 'Locked. Nothing recalibrates until you unlock.' : 'Unlocked. The compass corrects the direction again.', 3500); };
   $('turn').onclick = () => { if (V.sensor && V.bg === 'camera') toast('Turn the phone that way.'); else lookAtBomb(); };
@@ -560,7 +560,7 @@
   for (const [n, w, h] of PRE) { const b = document.createElement('button'); b.type = 'button'; b.textContent = n; b.onclick = () => { S.W = w; S.hob = h; change(); solve(); sync(); }; $('presets').append(b); }
   const bind = (id, fn) => ($(id).oninput = (e) => { fn(+e.target.value); solve(); sync(id); });
   bind('yield', (v) => { const w = Math.pow(10, Y0 + (v / 1000) * (Y1 - Y0)); S.W = +w.toPrecision(2); });
-  bind('hob', (v) => (S.hob = v)); bind('eye', (v) => (S.eye = v)); bind('vis', (v) => (S.vis = v)); bind('wind', (v) => (S.wind = v)); bind('from', (v) => (S.from = v));
+  bind('selfD', (v) => { S.selfD = Math.round(500 * Math.pow(80, v / 1000) / 100) * 100; }); bind('hob', (v) => (S.hob = v)); bind('eye', (v) => (S.eye = v)); bind('vis', (v) => (S.vis = v)); bind('wind', (v) => (S.wind = v)); bind('from', (v) => (S.from = v));
   bind('fov', (v) => (S.fov = v)); bind('lag', (v) => (S.lag = v)); bind('yaw', (v) => { if (!(V.sensor && V.bg === 'camera')) V.az += v - S.yaw; S.yaw = v; F.lock = true; hist.length = 0; aim(); }); bind('pit', (v) => { if (!(V.sensor && V.bg === 'camera')) V.el += v - S.pit; S.pit = v; });
   $('classic').onclick = () => { S.hob = Math.round((62 * Math.pow(S.W, 0.4)) / 20) * 20; solve(); sync(); };
   document.querySelectorAll('[data-eye]').forEach((b) => (b.onclick = () => { S.eyeMode = b.dataset.eye; save(); sync(); }));
@@ -579,10 +579,10 @@
       ['Windows break, 1 psi', '#c79a00', P.reach((d) => P.overpressure(S.W, d, S.hob), 1)]];
   };
   function sync(skip) {
-    const val = { yield: Math.round(((Math.log10(S.W) - Y0) / (Y1 - Y0)) * 1000), hob: S.hob, eye: S.eye, vis: S.vis, wind: S.wind, from: S.from, fov: S.fov, lag: S.lag, yaw: S.yaw, pit: S.pit, count: S.count };
+    const val = { selfD: Math.round(Math.log(S.selfD / 500) / Math.log(80) * 1000), yield: Math.round(((Math.log10(S.W) - Y0) / (Y1 - Y0)) * 1000), hob: S.hob, eye: S.eye, vis: S.vis, wind: S.wind, from: S.from, fov: S.fov, lag: S.lag, yaw: S.yaw, pit: S.pit, count: S.count };
     for (const k in val) if (k !== skip) $(k).value = val[k];
     $('labels').checked = S.labels; $('snd').checked = S.snd;
-    set('yieldOut', yieldText(S.W)); set('hobOut', S.hob ? `${S.hob} m` : 'on the ground');
+    set('yieldOut', yieldText(S.W)); set('selfDOut', km(S.selfD)); set('hobOut', S.hob ? `${S.hob} m` : 'on the ground');
     set('hobNote', P.isGround(S.W, S.hob) ? 'The fireball touches the ground. It sucks up soil, which makes a thick stem and comes down as radioactive fallout.'
       : P.cloud(S.W, 60, S.hob).joins ? 'The fireball stays clear of the ground, so there is almost no local fallout. The dust stem rises late and then joins the cloud.'
       : 'This burst is so high that the dust never reaches the cloud. You get a floating cloud with a thin ribbon of dust under it. For the classic mushroom, lower it.');
@@ -606,7 +606,7 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 14', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 15', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
@@ -626,7 +626,7 @@
   /* ---------- camera, photo, sensors ---------- */
   function setBg(bg) {
     if (bg !== 'camera' && video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
-    skyReset(); V.bg = bg; set('camBtn', bg === 'camera' ? 'Stop' : 'Start camera'); set('selfBtn', front() ? 'Turn round' : 'Selfie'); if (bg !== 'camera') { V.self = false; stage.classList.remove('mirror'); }
+    skyReset(); V.bg = bg; V.dirty = true; $('selfDist').hidden = !front(); document.querySelectorAll('[data-tab=map],[data-tab=blds]').forEach((b) => (b.hidden = front())); set('camBtn', bg === 'camera' ? 'Stop' : 'Start camera'); set('selfBtn', front() ? 'Flip' : 'Selfie'); if (bg !== 'camera') { V.self = false; stage.classList.remove('mirror'); }
     if (bg !== 'demo' && V.sampleOn) { V.sampleOn = false; V.list = []; } if (bg === 'demo') demoCity();
     if (bg === 'camera' && S.eye === 24) S.eye = 2; // 24 m is only the sample city's rooftop
     V.dirty = true; sync();

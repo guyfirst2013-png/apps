@@ -94,3 +94,5 @@ td{padding:7px 0;border-top:1px solid var(--line)}td:last-child{text-align:end;f
 @keyframes burnin{0%{filter:brightness(6) contrast(.3)}35%{filter:brightness(3) contrast(.6)}100%{filter:none}}
 @media (prefers-reduced-motion:reduce){#print{animation:none}}
 #stage header button{white-space:nowrap}#bearing{white-space:pre-line!important}
+#selfDist[hidden],nav button[hidden],[data-tab][hidden]{display:none}
+#stage.mirror #turn{display:none}
