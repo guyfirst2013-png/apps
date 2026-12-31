@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Nuclear Eye test</title>
+<meta name="claude:search" content="Nuclear Eye is an augmented-reality explosion simulator. A person picks a yield, a burst height and a place, points the camera at the view and scrubs through a 3D mushroom cloud drawn at true size and distance. It shows heat, blast and radiation, a blunt line on what is happening to the viewer, and damage to nearby buildings.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#0b0b0b">
+<meta name="robots" content="noindex,nofollow">
+<link rel="icon" href="icon.svg">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="vendor/leaflet.css?v=16">
+<link rel="stylesheet" href="next/style.css?v=16">
+</head>
+<body data-level="0">
+<main id="stage" aria-label="View of the explosion">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="scene"></canvas>
+  <canvas id="burn" hidden></canvas>
+  <canvas id="gl"></canvas>
+  <div id="tags"></div>
+  <header>
+    <button id="bearing" type="button" title="Open the map"></button>
+    <span><button id="selfBtn" type="button">Selfie</button><button id="camBtn" type="button">Camera</button></span>
+  </header>
+  <button id="lock" type="button" aria-pressed="false" hidden>Lock</button>
+  <button id="turn" type="button" hidden></button>
+  <div id="fix" hidden><i></i><div><p id="fixText"></p><button type="button" id="fixOk">Lined up</button><button type="button" id="fixNo">Cancel</button></div></div>
+  <b id="count3" hidden></b>
+  <div id="print" hidden><canvas id="printCv"></canvas><video id="printVid" playsinline controls loop hidden></video><div><button type="button" data-print="poster">Shadow</button><button type="button" data-print="shot">Selfie</button><button type="button" id="printSave">Save</button><button type="button" id="printShare">Share</button><button type="button" id="printBack">Back</button></div></div>
+  <p id="toast" role="status" hidden></p>
+</main>
+
+<section id="panel">
+  <div id="status" aria-live="off">
+    <h1 id="head">You are fine. Nothing has happened yet.</h1>
+    <p id="sub"></p>
+  </div>
+  <dl id="nums">
+    <div><dt>Heat</dt><dd id="nHeat"></dd><dd class="s" id="nHeat2"></dd></div>
+    <div><dt>Blast</dt><dd id="nBlast"></dd><dd class="s" id="nBlast2"></dd></div>
+    <div><dt id="radName">Radiation</dt><dd id="nRad"></dd><dd class="s" id="nRad2"></dd></div>
+  </dl>
+  <div id="time">
+    <div class="row">
+      <button id="play" type="button" class="big">Detonate</button>
+      <label class="tc">Time <input id="tIn" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Time after detonation"></label>
+      <button type="button" id="rec" aria-label="Record video"><i></i><span id="recTime"></span></button>
+      <select id="speed" aria-label="Playback speed">
+        <option value="0.001">1/1000</option><option value="0.01">1/100</option><option value="0.05">1/20</option><option value="0.25">1/4</option><option value="1" selected>Real time</option><option value="5">5× fast</option><option value="20">20× fast</option><option value="sweep">All in 40 s</option>
+      </select>
+    </div>
+    <div id="track"><div id="marks"></div><input id="scrub" type="range" min="0" max="4000" value="0" step="1" aria-label="Scrub through the explosion"></div>
+  </div>
+  <nav id="tabs">
+    <button type="button" data-tab="bomb">Bomb</button><button type="button" data-tab="map">Map</button><button type="button" data-tab="me">Me</button><button type="button" data-tab="blds">Buildings</button><button type="button" data-tab="look">View</button>
+  </nav>
+</section>
+
+<section id="sheet" hidden>
+  <div class="bar"><h2 id="sheetTitle"></h2><button type="button" id="close">Done</button></div>
+
+  <div data-page="bomb">
+    <div class="seg" role="group" aria-label="What is coming"><button type="button" data-kind="nuke">Bomb</button><button type="button" data-kind="rock">Meteor</button></div>
+    <div data-for="rock" hidden>
+      <label class="f">Size <output id="rLOut"></output><input id="rL" type="range" min="0" max="1000"></label>
+      <label class="f">Speed <output id="rVOut"></output><input id="rV" type="range" min="11" max="72" step="1"></label>
+      <label class="f">Comes from <output id="rFromOut"></output><input id="rFrom" type="range" min="0" max="355" step="5"></label>
+      <label class="f">Angle above the horizon <output id="rElOut"></output><input id="rEl" type="range" min="5" max="90" step="1"></label>
+      <div class="seg" role="group" aria-label="Made of"><button type="button" data-mat="iron">Iron</button><button type="button" data-mat="stone">Stone</button><button type="button" data-mat="ice">Comet ice</button></div>
+      <p class="lead" id="rockNote"></p>
+      <div class="chips"><button type="button" id="rHead">Fly it over my head</button><button type="button" id="rMe">Drop it on me</button></div>
+      <div class="chips" id="rocks"></div>
+    </div>
+    <div data-for="nuke">
+    <p class="huge" id="yieldOut"></p>
+    <input id="yield" type="range" min="0" max="1000" aria-label="Yield">
+    <div class="chips" id="presets"></div>
+    </div>
+    <label class="f" id="selfDist" hidden>Distance behind you <output id="selfDOut"></output><input id="selfD" type="range" min="0" max="1000"></label>
+    <div data-for="nuke">
+    <label class="f">Burst height above ground <output id="hobOut"></output><input id="hob" type="range" min="0" max="5000" step="20"></label>
+    <p id="hobNote" class="note"></p>
+    <div class="chips"><button type="button" id="classic" hidden>Lower it for a full mushroom</button></div>
+    </div>
+    <label class="f line">Countdown before detonation (ms) <input id="count" type="number" min="0" max="600000" step="1" value="0"></label>
+    <table id="ranges"><caption>How far each effect reaches</caption><tbody></tbody></table>
+  </div>
+
+  <div data-page="map">
+    <div class="seg" role="group" aria-label="What a tap on the map moves"><button type="button" id="setGz" aria-pressed="true">Tap places the bomb</button><button type="button" id="setMe" aria-pressed="false">Tap places me</button></div>
+    <form id="find"><input id="q" type="text" placeholder="Address, coordinates or Google Maps link" aria-label="Place"><button>Go</button></form>
+    <p id="mapNote" class="note"></p>
+    <div id="map"></div>
+    <div class="chips"><button type="button" id="gps">Use my GPS position</button><button type="button" id="ahead">Put the bomb where I am looking</button></div>
+    <p class="lead">Direction wrong?</p>
+    <p class="note">With the camera on, the yellow wedge shows where the app thinks you are looking. If it is off, fix it with something you can see.</p>
+    <div class="chips"><button type="button" id="fixMark">Fix direction with a landmark</button><button type="button" id="fixSun">Fix direction with the sun</button></div>
+  </div>
+
+  <div data-page="me">
+    <div class="seg wrap" id="places" role="group" aria-label="Where you are"></div>
+    <label class="f">Your height above the street <output id="eyeOut"></output><input id="eye" type="range" min="0" max="200" step="1"></label>
+    <label class="f">Visibility in the air <output id="visOut"></output><input id="vis" type="range" min="2" max="60" step="1"></label>
+    <label class="f">Wind speed <output id="windOut"></output><input id="wind" type="range" min="3" max="120" step="1"></label>
+    <label class="f">Wind blows from <output id="fromOut"></output><input id="from" type="range" min="0" max="355" step="5"></label>
+    <div class="chips"><button type="button" id="weather">Use the live weather here</button></div>
+    <p class="note" id="future"></p>
+  </div>
+
+  <div data-page="blds">
+    <p id="bldSum" class="lead"></p>
+    <ul id="bldList"></ul>
+    <div class="chips"><button type="button" id="loadB">Load real buildings around me</button></div>
+    <p class="note" id="bldNote"></p>
+  </div>
+
+  <div data-page="look">
+    <div class="seg" role="group" aria-label="Background"><button type="button" data-bg="camera">Camera</button><button type="button" data-bg="selfie">Selfie</button><button type="button" data-bg="photo">My photo</button><button type="button" data-bg="demo">Sample city</button></div>
+    <input id="photo" type="file" accept="image/*" hidden>
+    <div class="seg" id="rotoSeg" role="group" aria-label="Foreground masking"><button type="button" data-roto="0">No roto</button><button type="button" data-roto="1">Roto</button></div>
+    <p class="note">The roto recognises the sky and keeps the explosion behind everything else: walls, trees, window frames. It runs on your phone, so no picture leaves it.</p>
+    <div class="seg" role="group" aria-label="Burning surroundings"><button type="button" data-world="0">No burning</button><button type="button" data-world="1">Realistic</button><button type="button" data-world="2">Burn it all</button></div>
+    <p class="note">Scorches what the camera sees: plants brown and catch fire, walls and ground turn sooty, dust arrives with the blast. Poles, railings and cars leave their shadow printed on the ground and walls, pointing away from the bomb. Realistic uses the heat and blast that reach you here. Burn it all shows it at full strength at any distance.</p>
+    <div class="seg" role="group" aria-label="Brightness of the flash"><button type="button" data-eye="auto">Auto</button><button type="button" data-eye="eye">Bare eyes</button><button type="button" data-eye="film">Dark filter</button></div>
+    <p class="note">Bare eyes shows the blinding flash. The dark filter shows the fireball itself, like test footage. Auto uses bare eyes in real time and the filter in slow motion or when you scrub.</p>
+    <label class="f">Lens width <output id="fovOut"></output><input id="fov" type="range" min="40" max="110" step="1"></label>
+    <label class="f">Picture delay <output id="lagOut"></output><input id="lag" type="range" min="0" max="200" step="5"></label>
+    <p class="note">If the explosion runs ahead of the picture when you turn the phone, raise this. If it drags behind, lower it.</p>
+    <label class="f">Compass correction <output id="yawOut"></output><input id="yaw" type="range" min="-180" max="180" step="0.5"></label>
+    <label class="f">Horizon correction <output id="pitOut"></output><input id="pit" type="range" min="-20" max="20" step="0.5"></label>
+    <label class="check"><input id="labels" type="checkbox" checked> Show building labels in the view</label>
+    <label class="check"><input id="full" type="checkbox"> Full screen with the back camera too</label>
+    <label class="check"><input id="mic" type="checkbox" checked> Record my voice with the video</label>
+    <label class="check"><input id="words" type="checkbox" checked> Show the status line in the video</label>
+    <label class="check"><input id="snd" type="checkbox" checked> Sound and shaking when the blast arrives</label>
+    <p class="note">If the explosion sits left or right of where it should be, use Map > Fix direction. Dragging sideways also works, and only counts until you leave the app.</p>
+    <div class="chips"><button type="button" id="check">Phone check</button><button type="button" id="checkCopy" hidden>Copy the result</button></div>
+    <pre id="checkOut" hidden></pre>
+  </div>
+</section>
+<script src="vendor/leaflet.js?v=16"></script>
+<script src="vendor/geomag.js?v=16"></script>
+<script src="vendor/tile.js?v=16"></script>
+<script src="next/js/physics.js?v=16"></script>
+<script src="next/js/rock.js?v=16"></script>
+<script src="next/js/status.js?v=16"></script>
+<script src="next/js/buildings.js?v=16"></script>
+<script src="next/js/render.js?v=16"></script>
+<script src="next/js/burn.js?v=16"></script>
+<script src="next/js/selfie.js?v=16"></script>
+<script src="next/js/track.js?v=16"></script>
+<script src="next/js/film.js?v=16"></script>
+<script src="next/js/app.js?v=16"></script>
+</body>
+</html>
