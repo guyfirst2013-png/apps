@@ -13,6 +13,7 @@
   uniform vec4 st;       // morph, heat, roll, fade
   uniform vec4 fx;       // flash, glow, shock radius, shock strength
   uniform vec3 sun; uniform vec2 day; // light level, warmth
+  uniform vec3 mX,mY,mZ; uniform vec2 mT; // where the camera pointed when the mask was made
   uniform float rotoOn, seed, film, floorZ; // floorZ: how far the dust continues below the horizon, behind the foreground
   float n3(vec3 p){ return texture(N,p).r; }
   float dens(vec3 p, bool fine){
@@ -57,7 +58,8 @@
   }
   void main(){
     vec3 rd=normalize(Z+X*v.x*tn.x+Y*v.y*tn.y);
-    float vis=mix(1.,texture(M,v*.5+.5).r,rotoOn);
+    vec2 mv=vec2(dot(rd,mX),dot(rd,mY))/max(dot(rd,mZ),.05)/mT;
+    float vis=mix(1.,smoothstep(.3,.7,texture(M,mv*.5+.5).r),rotoOn);
     vec3 col=vec3(0.); float T=1.;
     // bounding box of the cloud
     float B=max(cap.x*1.32,stem.w), top=cap.z+cap.y*1.45;
@@ -166,9 +168,9 @@
         gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
         if (!p) return;
         if (p.mask) { gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.mask); }
-        for (const k of ['cam', 'X', 'Y', 'Z', 'cap', 'sun']) gl.uniform3fv(u(k), p[k]);
+        for (const k of ['cam', 'X', 'Y', 'Z', 'cap', 'sun', 'mX', 'mY', 'mZ']) gl.uniform3fv(u(k), p[k]);
         for (const k of ['stem', 'st', 'fx']) gl.uniform4fv(u(k), p[k]);
-        gl.uniform2fv(u('tn'), p.tn); gl.uniform2fv(u('day'), p.day);
+        gl.uniform2fv(u('tn'), p.tn); gl.uniform2fv(u('mT'), p.mT); gl.uniform2fv(u('day'), p.day);
         gl.uniform1f(u('rotoOn'), p.mask ? p.roto : 0); gl.uniform1f(u('seed'), 0.37); gl.uniform1f(u('film'), p.film); gl.uniform1f(u('floorZ'), p.floorZ);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
       },

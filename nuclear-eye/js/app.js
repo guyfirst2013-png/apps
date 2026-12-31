@@ -7,8 +7,9 @@
   const xAt = (t) => { if (t <= TL[0][1]) return 0; let i = 0; while (i < TL.length - 2 && t > TL[i + 1][1]) i++; const [a, p] = TL[i], [b, q] = TL[i + 1]; return Math.min(1, a + ((b - a) * Math.log(t / p)) / Math.log(q / p)); };
   const S = Object.assign({
     W: 300, hob: 800, gz: { lat: 32.09, lon: 34.664 }, me: { lat: 32.0809, lon: 34.7806 }, eye: 24, place: 'open',
-    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 2, labels: true, snd: true, count: 0, eyeMode: 'auto',
+    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto',
   }, load());
+  S.roto = S.roto ? 1 : 0; // older versions also had a map mask here
   // bg: demo | camera | photo. alt: ground height above sea, when known
   const V = { t: 0, playing: false, started: false, bg: 'demo', az: 0, el: 6, basis: null, sensor: false, list: [], listFor: null, altMe: 0, altGz: 0, tap: 'gz', dirty: true, errs: [] };
   addEventListener('error', (e) => V.errs.push(`${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`)); addEventListener('unhandledrejection', (e) => V.errs.push(String(e.reason)));
@@ -75,11 +76,11 @@
   }
   const view = () => (V.sensor && V.bg === 'camera' && V.basis ? V.basis : fromAngles(V.az, V.el));
   const lookAz = () => { const z = view().z; return (Math.atan2(z[0], z[1]) / D + 360) % 360; };
-  function lens() { // tangent of half the visible angle, allowing for the picture being cropped to the screen
+  function lens(full) { // tangent of half the visible angle, allowing for the picture being cropped to the screen
     const bw = stage.clientWidth, bh = stage.clientHeight, src = V.bg === 'camera' ? video : V.bg === 'photo' ? V.photo : null;
     const vw = src?.videoWidth || src?.width || bw, vh = src?.videoHeight || src?.height || bh;
     const f = Math.max(vw, vh) / 2 / Math.tan((S.fov / 2) * D), k = Math.max(bw / vw, bh / vh);
-    return [bw / 2 / (f * k), bh / 2 / (f * k)];
+    return full ? [vw / 2 / f, vh / 2 / f] : [bw / 2 / (f * k), bh / 2 / (f * k)];
   }
   const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   function sunPos() { // approximate sun direction, for lighting the cloud
@@ -195,11 +196,43 @@
       for (let i = 0; i < sky.length; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = sky[i] * 255; d[i * 4 + 3] = 255; }
       mc.putImageData(im, 0, 0);
     }
-    if (V.bg === 'demo' ? S.roto >= 1 : S.roto === 2) {
+    if (V.bg === 'demo') {
       const pr = project(cam, tn, w, h); mc.fillStyle = '#000';
-      for (const b of V.list) { if (!inView(b, cam.z) || b.d > R.d) continue; const s = Buildings.at(b, t, S.W); for (const wl of walls(b, cam, pr, V.bg === 'demo' ? Math.max(1.5, b.h * (1 - 0.93 * s.fall)) : b.h)) { path(mc, wl.q); mc.fill(); } }
+      for (const b of V.list) { if (!inView(b, cam.z) || b.d > R.d) continue; const s = Buildings.at(b, t, S.W); for (const wl of walls(b, cam, pr, Math.max(1.5, b.h * (1 - 0.93 * s.fall)))) { path(mc, wl.q); mc.fill(); } }
     }
     return maskC;
+  }
+
+  /* ---------- sky model: runs in the background, the shader turns its last mask with the phone ---------- */
+  const Sky = { state: 'off', cv: document.createElement('canvas'), view: null, busy: false, ms: 0, id: 0 };
+  function skyStart() {
+    if (Sky.state !== 'off') return;
+    Sky.state = 'loading';
+    try {
+      Sky.w = new Worker('sky/worker.js?v=6');
+      Sky.w.onerror = (e) => { Sky.state = 'failed'; Sky.err = e.message || 'worker'; };
+      Sky.w.onmessage = ({ data: d }) => {
+        if (d.ready) { Sky.state = 'ready'; return; }
+        Sky.busy = false;
+        if (d.error) { Sky.err = d.error; Sky.fails = (Sky.fails || 0) + 1; if (!Sky.view || Sky.fails > 3) Sky.state = 'failed'; return; }
+        if (d.id !== Sky.id || !Sky.sent) return; // the picture changed meanwhile
+        const g = Sky.cv.getContext('2d'), keep = Sky.view && Sky.cv.width === d.S && dot(Sky.view.z, Sky.sent.z) > 0.99995;
+        if (!keep) Sky.cv.width = Sky.cv.height = d.S;
+        const im = g.createImageData(d.S, d.S), old = keep ? g.getImageData(0, 0, d.S, d.S).data : null;
+        for (let i = 0; i < d.mask.length; i++) { const v = old ? d.mask[i] * 0.6 + old[i * 4] * 0.4 : d.mask[i]; im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = v; im.data[i * 4 + 3] = 255; }
+        g.putImageData(im, 0, 0); Sky.view = Sky.sent; Sky.ms = d.ms; Sky.fails = 0;
+      };
+    } catch (e) { Sky.state = 'failed'; Sky.err = String(e); }
+  }
+  const skyReset = () => { Sky.view = Sky.sent = null; Sky.id++; Sky.busy = false; Sky.photoDone = false; };
+  function skyFeed(cam, now) {
+    if (Sky.state !== 'ready' || Sky.busy || now - (Sky.last || 0) < Math.max(150, Sky.ms * 0.4)) return;
+    const src = V.bg === 'camera' ? video : V.photo, w = src?.videoWidth || src?.width, h = src?.videoHeight || src?.height;
+    if (!w || (V.bg === 'photo' && Sky.photoDone)) return;
+    const f = Math.max(w, h) / 2 / Math.tan((S.fov / 2) * D); // the whole picture, also what the screen crops away
+    const sent = { x: cam.x, y: cam.y, z: cam.z, t: [w / 2 / f, h / 2 / f] }, id = Sky.id;
+    Sky.busy = true; Sky.last = now; Sky.photoDone = V.bg === 'photo';
+    createImageBitmap(src, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'medium' }).then((b) => { Sky.sent = sent; Sky.w.postMessage({ bitmap: b, id }, [b]); }).catch(() => { Sky.busy = false; Sky.photoDone = false; });
   }
 
   /* ---------- drawing one frame ---------- */
@@ -232,7 +265,12 @@
     V.film = V.film === undefined ? want : V.film + (want - V.film) * Math.min(1, dt * 5);
     const raw = clamp(Math.max(Math.log2(1 + rate / 2) / 7.5, pulse), 0, 1), flash = raw * P.lerp(1 / (1 + (t / 3) ** 2), 1, V.film);
     if (V.bg === 'demo') drawDemo(cam, tn, t, flash * (1 - V.film)); else if (V.bg === 'photo') drawPhoto(); else if (scene.width) scene.width = 0;
-    const need = S.roto > 0; if (need && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
+    const need = S.roto > 0; let mv = { x: cam.x, y: cam.y, z: cam.z, t: tn }, mask = maskC;
+    if (need && V.bg !== 'demo') { skyStart(); skyFeed(cam, now); }
+    if (need && V.bg !== 'demo' && Sky.view) {
+      mask = Sky.cv; const live2 = V.sensor && V.bg === 'camera'; // without sensors the picture and the mask stay together
+      const f = lens(true); mv = live2 ? { ...Sky.view, t: f } : { x: cam.x, y: cam.y, z: cam.z, t: f };
+    } else if (need && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
     if (gpu) {
       const heat = live ? 1.35 * Math.exp((-1.7 * t) / c.cool) : 0, cl = Math.exp(-Math.pow(t / (c.tau * 0.25), 2) * 0.2);
       const shockR = P.shockRadius(S.W, Math.max(t, 0)) / 1000, engulf = clamp((Math.max(c.R, c.stemR * 3.5) / Math.max(R.d, 1) - 0.8) * 4, 0, 1);
@@ -242,7 +280,7 @@
         cap: [c.R / 1000, c.H / 1000, c.z / 1000], stem: [c.stemR / 1000, c.stemTop / 1000, c.k > 0.004 ? c.stemStrength : 0, dust],
         st: [c.morph, heat, 1.6 * Math.log(1 + (t / c.tau) * 9), c.fade], fx: [flash, clamp(heat, 0, 1.2) * 0.85 * cl, shockR, live && shockR > (c.fb / 1000) * 1.1 ? 0.3 * Math.exp(-shockR / (0.9 * Math.cbrt(S.W))) : 0],
         sun: unit([sun.dir[0], sun.dir[1], Math.max(sun.dir[2], 0.4)]), day: [clamp((sun.el + 6) / 16, 0, 1), clamp(1 - sun.el / 20, 0, 1)],
-        film: V.film, floorZ: need && V.bg !== 'demo' ? (-R.d / 1000) * 0.045 : 0, mask: need ? maskC : null, roto: 1 - engulf,
+        film: V.film, floorZ: need && V.bg !== 'demo' ? (-R.d / 1000) * 0.045 : 0, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, roto: 1 - engulf,
       } : null, dt);
     }
     if (st.hit && !wasHit && V.playing && R.psi > 0.08) boom();
@@ -400,10 +438,11 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 5', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 6', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? 'working' : 'no signal'}${V.absolute ? ', absolute' : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
+      `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
       `Errors: ${V.errs.slice(-3).join(' | ') || 'none'}`];
     $('checkOut').textContent = lines.join('\n'); $('checkOut').hidden = $('checkCopy').hidden = false;
   }
@@ -415,7 +454,7 @@
   /* ---------- camera, photo, sensors ---------- */
   function setBg(bg) {
     if (bg !== 'camera' && video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
-    V.bg = bg; set('camBtn', bg === 'camera' ? 'Stop camera' : 'Start camera');
+    skyReset(); V.bg = bg; set('camBtn', bg === 'camera' ? 'Stop camera' : 'Start camera');
     if (bg !== 'demo' && V.sampleOn) { V.sampleOn = false; V.list = []; } if (bg === 'demo') demoCity();
     if (bg === 'camera' && S.eye === 24) S.eye = 2; // 24 m is only the sample city's rooftop
     V.dirty = true; sync();
@@ -537,6 +576,6 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; });
   demoCity(); solve(); lookAtBomb(); sync(); ui(Status.at(R, 0), view(), lens());
   if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
-  window.NE = { S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
+  window.NE = { Sky, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
   requestAnimationFrame(frame);
 }

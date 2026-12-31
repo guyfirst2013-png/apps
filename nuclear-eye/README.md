@@ -16,6 +16,7 @@ On a computer, double-click index.html to run the sample city or load a photo.
 - js/buildings.js: building types, damage limits, OpenStreetMap loading
 - js/render.js: the 3D cloud (WebGL2 shader)
 - js/app.js: camera, compass, roto, map, timeline, interface
+- sky/: the roto. Small sky model by xiongzhu666 (MIT, github.com/xiongzhu666/Sky-Segmentation-and-Post-processing) and ONNX Runtime Web (MIT). Also raise ?v= in js/app.js when sky/worker.js changes
 - vendor/: Leaflet 1.9.4 (map), geomagnetism 0.2.0 (magnetic north correction), Mapbox vector-tile and pbf (reads OpenFreeMap building tiles)
 
 ## Online services (free, no key, fair-use limits)
