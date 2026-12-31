@@ -54,6 +54,7 @@
   const SWAP = [['Pick a place, pick a yield, press Detonate.', 'Pick a rock, aim it, let it fall.'], ['That flash was the bomb. Look away.', 'That was not a shooting star. Look away.'], ['You survived the bomb.', 'You survived the meteor.'], ['at ground zero', 'under it'], ['You are part of the mushroom cloud.', 'You are part of the dust that will ruin the weather.']];
   function at(s, t) {
     const o = at0(s, t), k = P.getRock(); if (!k) return o;
+    if (k.moon) return t > 0 ? { ...o, level: 4, head: t < 5 ? 'Contact.' : t < 120 ? 'There is no you. There is no city. There is no sea.' : t < 86400 ? 'The Earth is a ball of lava with a new ocean of rock.' : 'Give it a few million years and there will be a new Moon.', sub: t < 5 ? '10 km/s. It takes six minutes to finish.' : 'Nobody is left to read this line.' } : { ...o, level: 0, head: 'The Moon looks nice tonight.', sub: 'Enjoy it.' };
     if (t <= 0 && t > -1e9 && t !== 0) return { ...o, head: k.L > 1000 ? 'Say goodbye. To everyone, not only to me.' : k.L > 100 ? 'That is not a plane.' : 'Something is falling out of the sky.', sub: '' };
     if (t > 0 && k.crater && s.d < k.crater / 2) return { ...o, level: 4, head: t < 60 ? 'You are where the crater is going to be.' : 'You are a crater.', sub: `${size(k.crater)} wide. The dinosaurs send their regards.` };
     if (t > 0 && s.psi < 0.02 && s.heat < 0.5) return { ...o, level: 0, head: 'You are fine. Make a wish.', sub: k.burst ? `It burst ${size(s.h)} above the ground. For you it was a shooting star.` : 'Too far to feel anything but envy.' };

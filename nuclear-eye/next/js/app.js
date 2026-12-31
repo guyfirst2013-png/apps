@@ -7,7 +7,7 @@
   const xAt = (t) => { if (t <= TL[0][1]) return 0; let i = 0; while (i < TL.length - 2 && t > TL[i + 1][1]) i++; const [a, p] = TL[i], [b, q] = TL[i + 1]; return Math.min(1, a + ((b - a) * Math.log(t / p)) / Math.log(q / p)); };
   const S = Object.assign({
     W: 300, hob: 800, gz: { lat: 32.09, lon: 34.664 }, me: { lat: 32.0809, lon: 34.7806 }, eye: 24, place: 'open',
-    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto', lag: 40, world: 1, selfD: 6000, full: false, mic: true, words: true, kind: 'nuke', nuke: null, rock: { L: 60, v: 17, el: 40, from: 60, kind: 'stone' },
+    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto', lag: 40, world: 1, selfD: 6000, full: false, mic: true, words: true, kind: 'nuke', nuke: null, fut: { ...Future.START }, rock: { L: 60, v: 17, el: 40, from: 60, kind: 'stone' },
   }, load());
   S.yaw = 0; // a direction fix belongs to one session only
   S.roto = S.roto ? 1 : 0; // older versions also had a map mask here
@@ -27,7 +27,10 @@
   const compass = (a) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((a % 360) + 360) % 360) / 45) % 8];
   let R; // solved scenario
   function solve() {
-    V.rock = S.kind === 'rock' ? Rock.solve({ ...S.rock }) : null; P.setRock(V.rock); if (V.rock) { S.W = V.rock.W; S.hob = V.rock.hob; }
+    V.rock = S.kind === 'rock' ? Rock.solve({ ...S.rock }) : null; V.fut = S.kind === 'fut' ? Future.solve(S.fut = { ...Future.START, ...S.fut }) : null;
+    if (V.fut) { V.rock = V.fut.rock || null; S.W = V.fut.W; S.hob = V.fut.hob; } else if (V.rock) { S.W = V.rock.W; S.hob = V.rock.hob; }
+    V.fly = V.fut ? V.fut.fly : V.rock ? { v: V.rock.v, el: V.rock.el, from: S.rock.from, size: clamp(Math.cbrt(V.rock.L / 20) * 1.6, 0.35, 40), tint: 0, fall: V.rock.fall, smoke: 1, count: 1 } : null; V.moon = !!V.fut?.moon;
+    P.setRock(V.rock, V.fut?.clean || 0);
     const me = V.self && V.bg === 'camera', [e, n] = me ? [-S.selfD, 0] : offset(S.gz, S.me), rise = me ? 0 : V.altMe - V.altGz; // a selfie needs no map: only yield, height and distance
     R = Status.solve({ W: S.W, h: S.hob, east: e, north: n, up: S.eye + rise, vis: S.vis, windKmh: S.wind, windFrom: S.from, place: S.place });
     R.az = (Math.atan2(-e, -n) / D + 360) % 360; // direction from me to ground zero
@@ -387,7 +390,7 @@
     if (now - sunAt > 20000) { sun = sunPos(); sunAt = now; }
     if (V.playing) {
       const v = $('speed').value;
-      if (V.t < 0 && V.rock && V.t > -V.rock.fall && +v < 1) V.t = V.t + real * +v >= 0 ? 1e-4 : V.t + real * +v; // slow motion shows the fall too
+      if (V.t < 0 && V.fly && V.t > -V.fly.fall && +v < 1) V.t = V.t + real * +v >= 0 ? 1e-4 : V.t + real * +v; // slow motion shows the fall too
       else if (V.t <= 0) V.t = V.t + real >= 0 ? 1e-4 : V.t + real; // the countdown always runs in real time
       else if (v === 'sweep') V.t = tAt(Math.min(1, xAt(V.t) + dt / 40));
       else V.t += real * +v * (+v === 1 && Me.phase === 2 && now - Me.at > 1800 ? 5 : 1); // nobody holds a face for half a minute: the selfie gets its mushroom sooner
@@ -407,8 +410,8 @@
     const slow = !V.playing || +$('speed').value < 1 || $('speed').value === 'sweep', want = S.eyeMode === 'auto' ? +slow : +(S.eyeMode === 'film');
     // real time starts with bare eyes at once, no fade out of the filter
     V.film = V.film === undefined || !want || t <= 0 ? want : V.film + (want - V.film) * Math.min(1, dt * 5);
-    const fall = V.rock && t < 0 && t > -V.rock.fall ? V.rock : null; // still on its way down, already lighting up the place
-    const pre = V.rock && t < 3 ? clamp(Math.log10(1 + V.rock.W / Math.max((R.slant / 1000) ** 2, 1)) * 0.3, 0, 0.85) * Math.exp(-Math.abs(t) / (t < 0 ? 1.3 : 0.9)) * (t < 0 && !fall ? 0 : 1) * (t === 0 ? 0 : 1) : 0;
+    const fall = V.fly && t < 0 && t > -V.fly.fall ? V.fly : null; // still on its way down, already lighting up the place
+    const pre = V.moon ? (t < 0 ? clamp((t + 1.5) / 1.5, 0, 1) * 0.6 : Math.exp(-t / 4)) * (t !== 0) : V.fly && !V.fut?.clean && t < 3 ? clamp(Math.log10(1 + S.W / Math.max((R.slant / 1000) ** 2, 1)) * 0.3, 0, 0.85) * Math.exp(-Math.abs(t) / (t < 0 ? 1.3 : 0.9)) * (t < 0 && !fall ? 0 : 1) * (t === 0 ? 0 : 1) : 0;
     const raw = clamp(Math.max(Math.log2(1 + rate / 2) / 7.5, pulse, pre), 0, 1), flash = raw * P.lerp(1 / (1 + (t / 3) ** 2), 1, V.film);
     if (V.bg === 'demo') drawDemo(cam, tn, t, flash * (1 - V.film)); else if (V.bg === 'photo') drawPhoto(); else if (scene.width) scene.width = 0;
     const need = S.roto > 0; let mv = { x: cam.x, y: cam.y, z: cam.z, t: tn }, mask = maskC;
@@ -440,8 +443,9 @@
       const heat = live ? 1.35 * Math.exp((-1.7 * t) / c.cool) : 0, cl = Math.exp(-Math.pow(t / (c.tau * 0.25), 2) * 0.2);
       const shockR = P.shockRadius(S.W, Math.max(t, 0)) / 1000, engulf = clamp((Math.max(c.R, c.stemR * 3.5) / Math.max(R.d, 1) - 0.8) * 4, 0, 1);
       const dust = Math.max(c.stemR * (1.2 + 2.6 * c.k), 1) / 1000;
-      let fly = {}; if (V.rock) { const a = S.rock.from * D, e = V.rock.el * D; fly = { mb: [0, 0, S.hob / 1000], md: [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)], mt: [t < 0 ? -t * V.rock.v : 0, V.rock.v, t > 1200 || (!live && !fall) ? 0 : clamp(Math.cbrt(V.rock.L / 20) * 1.6, 0.35, 40), Math.max(t, 0)] }; }
-      gpu.draw((live && c.fade > 0.01) || fall ? {
+      let fly = {}; if (V.fly && !V.moon) { const a = V.fly.from * D, e = V.fly.el * D; fly = { mb: [0, 0, S.hob / 1000], md: [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)], mt: [t < 0 ? -t * V.fly.v : 0, V.fly.v, t > 1200 || (!live && !fall) ? 0 : V.fly.size, Math.max(t, 0)], mk: [V.fly.tint, V.fly.smoke, V.fly.count, now / 1000] }; }
+      if (V.moon && t < 25) { const m = Future.moon(t < 0 ? 1 + t / 60 : 1), a = R.az * D, e = P.lerp(38, 55, clamp(1 + t / 60, 0, 1)) * D; fly = { mo: [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e), Math.min(m.a, 1.57)], mc: [m.crack, clamp((sun.el + 6) / 16, 0, 1), t > 0 ? 0 : 1, now / 1000], sharp: t <= 0 }; }
+      gpu.draw((live && c.fade > 0.01) || fall || V.moon && t <= 0 ? {
         ...fly,
         cam: R.cam, X: cam.x, Y: cam.y, Z: cam.z, tn,
         cap: [Math.max(c.R, 1) / 1000, Math.max(c.H, 1) / 1000, c.z / 1000], stem: [c.stemR / 1000, c.stemTop / 1000, c.k > 0.004 ? c.stemStrength : 0, dust],
@@ -470,7 +474,7 @@
         if (camera && $('burn').hidden) { const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return; const k = Math.max(w / vw, h / vh); g.save(); if (front()) { g.translate(w, 0); g.scale(-1, 1); } g.drawImage(video, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k); g.restore(); }
         else if (!camera && $('burn').hidden && scene.width) g.drawImage(scene, 0, 0, w, h);
       }, layers: [...($('burn').hidden || !$('burn').width ? [] : [$('burn')]), ...(gpu ? [$('gl')] : [])], shake: now < (V.shakeEnd || 0), count: !$('count3').hidden && $('count3').textContent, print: pr && { cv: $('printCv'), white: clamp(1 - (now - V.printAt) / 1400, 0, 1) },
-      head: S.words && V.t !== 0 && !(V.t < 0 && !V.rock) && $('head').textContent, sub: $('sub').textContent, level: st.level });
+      head: S.words && V.t !== 0 && !(V.t < 0 && !V.fly) && $('head').textContent, sub: $('sub').textContent, level: st.level });
   }
   async function filmStart() {
     if (!Film.able()) { toast('This browser cannot record video.'); return; }
@@ -515,7 +519,11 @@
   function ui(st, cam, tn) {
     document.body.dataset.level = st.level;
     let head = st.head, sub = st.sub;
-    if (V.t < 0 && V.rock) { sub = `${V.rock.burst ? 'It bursts' : 'It hits'} in ${(-V.t).toFixed(-V.t < 10 ? 1 : 0)} s. ${size(V.rock.L)} of ${Rock.KIND[S.rock.kind].name.toLowerCase()} at ${Math.round(V.rock.v * 3600).toLocaleString('en')} km/h.`; }
+    if (V.fut) { const w = `the ${Future.LIST[V.fut.type].part}`; head = head.replace(/the (bomb|meteor)/, w); sub = sub.replace(/the (bomb|meteor)/, w); }
+    if (V.t <= 0 && V.moon) { const m = Future.moon(V.t < 0 ? 1 + V.t / 60 : 0); if (V.t < 0) { head = m.head; sub = m.sub; document.body.dataset.level = m.d < 18470 ? 3 : m.d < 60000 ? 2 : m.d < 330000 ? 1 : 0; } }
+    else if (V.t === 0 && V.fut) { sub = { torpedo: 'Set the load and press Fire.', anti: 'Keep the bottle cold. Or press Let go.', rod: 'Pick a rod and press Drop.', slug: 'Pick a mass and a speed.' }[V.fut.type]; }
+    else if (V.t < 0 && V.fut) { head = V.fut.wait; sub = V.fut.sub; }
+    else if (V.t < 0 && V.rock) { sub = `${V.rock.burst ? 'It bursts' : 'It hits'} in ${(-V.t).toFixed(-V.t < 10 ? 1 : 0)} s. ${size(V.rock.L)} of ${Rock.KIND[S.rock.kind].name.toLowerCase()} at ${Math.round(V.rock.v * 3600).toLocaleString('en')} km/h.`; }
     else if (V.t < 0) { head = `Detonation in ${(-V.t).toFixed(V.t > -10 ? 3 : 0)} s.`; sub = 'Point the phone at it. Or do not.'; }
     set('head', head); set('sub', sub);
     set('nHeat', `${num(st.heat)} cal`); set('nHeat2', V.t > 0 && st.suns > 1 ? `per cm², ${num(st.suns)} suns now` : `per cm², ${NAMES[st.burn]}`);
@@ -525,12 +533,12 @@
     set('nRad2', st.xrays >= 1 ? `${num(st.xrays)} X-rays` : st.falloutIn > 0 && V.t > 0 ? `fallout in ${Status.time(st.falloutIn)}` : 'nothing yet'); } set('radName', V.rock ? 'Earthquake' : 'Radiation');
     if (document.activeElement !== $('tIn')) $('tIn').value = clock(V.t);
     if (!V.scrubbing) $('scrub').value = V.t <= 0 ? 0 : Math.round(xAt(V.t) * 4000);
-    set('play', V.playing ? 'Pause' : V.t === 0 ? (V.rock ? 'Let it fall' : 'Detonate') : V.t >= 14 * 86400 ? 'Again' : 'Play');
+    set('play', V.playing ? 'Pause' : V.t === 0 ? (V.fut ? { torpedo: 'Fire', anti: 'Let go', rod: 'Drop', slug: 'Fire', moon: 'Let it fall' }[V.fut.type] : V.rock ? 'Let it fall' : 'Detonate') : V.t >= 14 * 86400 ? 'Again' : 'Play');
     const lk = $('lock'); lk.hidden = !(V.bg === 'camera' && V.sensor); if (!lk.hidden) { set('lock', locked() ? 'Locked' : 'Lock'); lk.setAttribute('aria-pressed', locked()); }
     if (!locked() && V.later) { const l = V.later; V.later = null; l.forEach((fn) => fn()); }
     if (V.t === 0 && V.lockBy === false) V.lockBy = null;
     const off = norm(R.az - lookAz()), half = Math.atan(tn[0]) / D;
-    set('bearing', `${V.rock ? size(V.rock.L) + ' ' + (S.rock.kind === 'ice' ? 'comet' : 'meteor') : S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${front() ? `${km(R.d)} behind you` : `${km(R.d)} ${compass(R.az)}`}${!front() && V.sensor && V.bg === 'camera' ? (V.north ? `\nYou face ${compass(lookAz())} ${Math.round(lookAz())}°` : '\nNo compass. Fix direction') : ''}`);
+    set('bearing', `${V.fut ? V.fut.label : V.rock ? size(V.rock.L) + ' ' + (S.rock.kind === 'ice' ? 'comet' : 'meteor') : S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${V.moon ? 'overhead' : front() ? `${km(R.d)} behind you` : `${km(R.d)} ${compass(R.az)}`}${!front() && V.sensor && V.bg === 'camera' ? (V.north ? `\nYou face ${compass(lookAz())} ${Math.round(lookAz())}°` : '\nNo compass. Fix direction') : ''}`);
     if (!$('sheet').hidden && V.page === 'map') cone(tn);
     if (V.bg === 'camera' && V.sensor && F.dev > 14 && !F.lock && F.n > 200 && !V.warned) { V.warned = true; toast('The compass is unsteady. Move the phone in a figure 8, away from metal and magnets, or use Map > Fix direction.', 9000); }
     const tr = $('turn'); tr.hidden = Math.abs(off) < half * 0.95;
@@ -566,7 +574,7 @@
   const toast = (m, ms = 5000) => { const e = $('toast'); e.textContent = m; e.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (e.hidden = true), ms); };
   $('play').onclick = () => {
     if (V.playing) V.playing = false;
-    else { if (V.t === 0 || V.t >= 14 * 86400) { V.t = -Math.max((front() ? Math.max(S.count, 5000) : S.count) / 1000, V.rock ? V.rock.fall : 0); if (V.t === 0) V.t = 1e-4; wasHit = false; if (front()) { behindMe(); $('toast').hidden = true; } else if (!V.sensor && Math.abs(norm(R.az - lookAz())) > 30) lookAtBomb(); } V.playing = true; try { audio ??= new AudioContext(); audio.resume(); } catch { /* none */ } }
+    else { if (V.t === 0 || V.t >= 14 * 86400) { V.t = -Math.max((front() ? Math.max(S.count, 5000) : S.count) / 1000, V.fly ? V.fly.fall : 0); if (V.t === 0) V.t = 1e-4; wasHit = false; if (front()) { behindMe(); $('toast').hidden = true; } else if (!V.sensor && Math.abs(norm(R.az - lookAz())) > 30) lookAtBomb(); } V.playing = true; try { audio ??= new AudioContext(); audio.resume(); } catch { /* none */ } }
     V.uiDirty = true;
   };
   const scrub = $('scrub');
@@ -600,6 +608,12 @@
   bind('fov', (v) => (S.fov = v)); bind('lag', (v) => (S.lag = v)); bind('yaw', (v) => { if (!(V.sensor && V.bg === 'camera')) V.az += v - S.yaw; S.yaw = v; F.lock = true; hist.length = 0; aim(); }); bind('pit', (v) => { if (!(V.sensor && V.bg === 'camera')) V.el += v - S.pit; S.pit = v; });
   const ROCKS = [['Shooting star, 1 m', 1, 25, 40, 'stone'], ['Chelyabinsk 2013', 19, 19, 18, 'stone'], ['Tunguska 1908', 60, 15, 35, 'stone'], ['Arizona crater', 50, 13, 80, 'iron'], ['City killer, 90 m', 90, 17, 45, 'stone'], ['Size of Apophis', 340, 13, 45, 'stone'], ['Comet, 1 km', 1000, 50, 45, 'ice'], ['Dinosaur killer', 12000, 20, 60, 'stone']];
   for (const [n, L, v, el, kind] of ROCKS) { const b = document.createElement('button'); b.type = 'button'; b.textContent = n; b.onclick = () => { Object.assign(S.rock, { L, v, el, kind }); rewind(); }; $('rocks').append(b); }
+  for (const [k, w] of Object.entries(Future.LIST)) { const b = document.createElement('button'); b.type = 'button'; b.textContent = w.name; b.dataset.fut = k; b.onclick = () => { S.fut.type = k; rewind(); }; $('futs').append(b); }
+  const log = (a, b) => ({ to: (v) => +(a * Math.pow(b / a, v / 1000)).toPrecision(2), from: (x) => Math.log(x / a) / Math.log(b / a) * 1000 }), FUT = {
+    load: { ...log(1, 1500), out: (x) => Future.mass(x / 1000) }, tH: { out: (x) => (x ? `${x} m` : 'on the ground') }, gram: { ...log(0.001, 10000), out: (x) => Future.mass(x / 1000) }, aH: { out: (x) => (x ? `${x} m` : 'on the ground') },
+    rods: { out: (x) => `${x}` }, rodL: { out: (x) => `${x} m` }, rodV: { out: (x) => `${x} km/s` }, kg: { ...log(0.001, 1000), out: (x) => Future.mass(x) }, c: { ...log(0.1, 99), out: (x) => `${x}% of light speed` }, sEl: { out: (x) => `${x}°` } };
+  for (const [k, o] of Object.entries(FUT)) $('f_' + k).oninput = (e) => { S.fut[k] = o.to ? o.to(+e.target.value) : +e.target.value; solve(); sync('f_' + k); };
+  document.querySelectorAll('[data-near]').forEach((b) => (b.onclick = () => { const d = +b.dataset.near; if (front()) S.selfD = Math.max(d, 200); else S.gz = move(S.me, lookAz(), d); ground(); rewind(); toast(front() ? `${km(S.selfD)} behind you.` : `${km(d)} away, in the direction you are facing.`, 3000); }));
   function rewind() { V.t = 0; V.playing = false; V.uiDirty = true; solve(); sync(); }
   bind('rL', (v) => { S.rock.L = +Math.pow(15000, v / 1000).toPrecision(2); }); bind('rV', (v) => (S.rock.v = v)); bind('rFrom', (v) => (S.rock.from = v)); bind('rEl', (v) => (S.rock.el = v));
   document.querySelectorAll('[data-mat]').forEach((b) => (b.onclick = () => { S.rock.kind = b.dataset.mat; rewind(); }));
@@ -629,14 +643,17 @@
     $('labels').checked = S.labels; $('full').checked = S.full; $('mic').checked = S.mic; $('words').checked = S.words; layout(); $('snd').checked = S.snd;
     set('yieldOut', yieldText(S.W)); set('selfDOut', km(S.selfD)); set('hobOut', S.hob ? `${S.hob} m` : 'on the ground');
     document.querySelectorAll('[data-for]').forEach((e) => (e.hidden = e.dataset.for !== S.kind)); document.querySelectorAll('[data-kind]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.kind === S.kind)); document.querySelectorAll('[data-mat]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mat === S.rock.kind));
-    const k = V.rock; document.querySelector('[data-tab=bomb]').textContent = k ? 'Meteor' : 'Bomb'; set('setGz', k ? 'Tap places the hit' : 'Tap places the bomb'); if (!$('sheet').hidden && V.page === 'bomb') set('sheetTitle', k ? 'The meteor' : 'The bomb');
+    const k = V.fut ? null : V.rock;
+    if (V.fut) { document.querySelectorAll('[data-part]').forEach((e) => (e.hidden = e.dataset.part !== V.fut.type)); document.querySelectorAll('[data-fut]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.fut === V.fut.type)); $('nearBox').hidden = V.moon; set('futNote', V.fut.note);
+      for (const [n, o] of Object.entries(FUT)) { if (skip !== 'f_' + n) $('f_' + n).value = o.from ? o.from(S.fut[n]) : S.fut[n]; set('o_' + n, o.out(S.fut[n])); } }
+    document.querySelector('[data-tab=bomb]').textContent = V.fut ? 'Sci-fi' : k ? 'Meteor' : 'Bomb'; set('setGz', k ? 'Tap places the hit' : 'Tap places the bomb'); if (!$('sheet').hidden && V.page === 'bomb') set('sheetTitle', V.fut ? 'Science fiction' : k ? 'The meteor' : 'The bomb');
     if (k) { const q = S.rock; for (const [id, x] of [['rL', Math.log(q.L) / Math.log(15000) * 1000], ['rV', q.v], ['rFrom', q.from], ['rEl', q.el]]) if (id !== skip) $(id).value = x;
       set('rLOut', size(q.L)); set('rVOut', `${q.v} km/s`); set('rFromOut', `${q.from}° ${compass(q.from)}`); set('rElOut', `${q.el}°${q.el > 80 ? ', straight down' : q.el < 15 ? ', grazing' : ''}`); $('rHead').hidden = $('rMe').hidden = false; $('rMe').hidden = front();
       set('rockNote', `${force(k.E0 / 4.184e12)}, about ${(+(k.E0 / 4.184e12 / 15).toPrecision(2)).toLocaleString('en')} Hiroshimas. ${k.burst ? `It breaks up ${size(k.zStar)} up and bursts ${size(k.hob)} above the ground. No crater.` : `${k.broke ? 'It breaks up on the way but still hits' : 'It stays in one piece and hits'} at ${+(k.vEnd / 1000).toPrecision(2)} km/s.${k.crater ? ` Crater ${size(k.crater)} wide, earthquake of magnitude ${k.quake.toFixed(1)}.` : ''}`} Rough estimate.`); }
     set('hobNote', P.isGround(S.W, S.hob) ? 'The fireball touches the ground. It sucks up soil, which makes a thick stem and comes down as radioactive fallout.'
       : P.cloud(S.W, 60, S.hob).joins ? 'The fireball stays clear of the ground, so there is almost no local fallout. The dust stem rises late and then joins the cloud.'
       : 'This burst is so high that the dust never reaches the cloud. You get a floating cloud with a thin ribbon of dust under it. For the classic mushroom, lower it.');
-    $('classic').hidden = !!V.rock || P.cloud(S.W, 60, S.hob).joins;
+    $('classic').hidden = !!V.rock || !!V.fut || P.cloud(S.W, 60, S.hob).joins;
     document.querySelectorAll('[data-eye]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.eye === S.eyeMode));
     set('eyeOut', `${S.eye} m`); set('visOut', `${S.vis} km`); set('windOut', `${S.wind} km/h`); set('fromOut', `${S.from}° ${compass(S.from)}`);
     set('fovOut', `${S.fov}°`); set('lagOut', `${S.lag} ms`); set('yawOut', `${S.yaw.toFixed(1)}°`); set('pitOut', `${S.pit.toFixed(1)}°`);
@@ -656,7 +673,7 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 16 test', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 17 test', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,

@@ -8,6 +8,7 @@
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const lerp = (a, b, k) => a + (b - a) * k;
 
+  let clean = 0; // antimatter and slugs: no fission products. The number scales the prompt radiation
   let rock = null; // set while a meteor and not a bomb is falling: see rock.js
 
   // Log-log interpolation in a [[x, y], ...] table, extrapolating at both ends
@@ -85,7 +86,7 @@
 
   /* ---- PROMPT RADIATION: fitted to Hiroshima survivor dosimetry, with high-yield gamma boost ---- */
   function promptDose(W, slant) {
-    if (rock) return 0;
+    if (rock) return 0; if (clean) return clean * W * 30 * Math.exp(-Math.max(slant, 30) / 380) / (Math.max(slant, 30) / 1000) ** 2;
     const R = Math.max(slant, 30) / 1000;
     const boost = W > 20 ? Math.pow(W / 20, 0.46) : 1;
     return (W * (13 * boost * Math.exp(-R / 0.33) + 17 * Math.exp(-R / 0.175))) / (R * R);
@@ -97,7 +98,7 @@
     [30, 16, 0.45, 0.76, 0.56], [10, 24, 0.45, 1.4, 0.53], [3, 30, 0.45, 2.2, 0.5], [1, 40, 0.45, 3.3, 0.48]];
   function falloutContours(W, h, windKmh) {
     const lim = 54.9 * Math.pow(W, 0.4);
-    if (h >= lim || rock) return [];
+    if (h >= lim || rock || clean) return [];
     const v = clamp(windKmh / 1.609, 3, 45);
     const F = v > 15 ? 1 + (v - 15) / 60 : 1 + (v - 15) / 30;
     const k = (1 - h / lim) * (W > 100 ? 0.5 : 1); // burst height, fission share
@@ -162,7 +163,7 @@
     return a;
   }
   const api = { clamp, lerp, overpressure, arrival, shockRadius, wind, isGround, transmit, heatTotal, tMax, heatFraction, heatRate, burnLimits,
-    promptDose, promptFraction, falloutContours, falloutAt, falloutDose, fireballMax, fireball, cloud, reach, setRock: (m) => { rock = m; }, getRock: () => rock };
+    promptDose, promptFraction, falloutContours, falloutAt, falloutDose, fireballMax, fireball, cloud, reach, setRock: (m, c = 0) => { rock = m; clean = c; }, getRock: () => rock };
   root.Phys = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);
