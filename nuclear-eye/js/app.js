@@ -116,7 +116,16 @@
   }
   const front = () => V.self && V.bg === 'camera'; // selfie: the front camera looks the other way and the screen shows it mirrored
   const neg = (p) => p.map((k) => -k), flip = (c) => (front() ? { ...c, x: neg(c.x) } : c); // directions of the picture as the camera delivers it
-  const view = () => { if (!(V.sensor && V.bg === 'camera' && V.basis)) return fromAngles(V.az, V.el); const b = basisAt(pictureTime()); return V.self ? { x: b.x, y: b.y, z: neg(b.z) } : b; };
+  /* From detonation on, the camera picture itself holds the direction: see track.js */
+  const Eye = Track.create();
+  const tracking = () => V.bg === 'camera' && !V.self && V.sensor && !!V.basis && locked();
+  function follow(now) {
+    if (!tracking() || !video.videoWidth) { if (Eye.keys.length || Eye.fix) { Eye.reset(true); burn?.forget(); } V.held = null; return; }
+    const at = V.rot + '|' + S.fov; if (Eye.at !== at || V.t === 0 && Eye.t > 0) { Eye.at = at; Eye.reset(true); burn?.forget(); V.held = null; } Eye.t = V.t;
+    const n = Eye.resets; V.held = Eye.step(video, video.videoWidth, video.videoHeight, basisAt(pictureTime()), lens(true), V.speed || 0, now);
+    if (Eye.resets !== n) burn?.forget();
+  }
+  const view = () => { if (!(V.sensor && V.bg === 'camera' && V.basis)) return fromAngles(V.az, V.el); if (V.held) return V.held; const b = basisAt(pictureTime()); return V.self ? { x: b.x, y: b.y, z: neg(b.z) } : b; };
   const lookAz = () => { const z = view().z; return (Math.atan2(z[0], z[1]) / D + 360) % 360; };
   function lens(full) { // tangent of half the visible angle, allowing for the picture being cropped to the screen
     const bw = stage.clientWidth, bh = stage.clientHeight, src = V.bg === 'camera' ? video : V.bg === 'photo' ? V.photo : null;
@@ -266,9 +275,11 @@
       };
     } catch (e) { Sky.state = 'failed'; Sky.err = String(e); }
   }
+  // looked this way often enough: the memory holds it, and the phone can rest
+  const settled = (cam, W) => { if (W.epoch !== Eye.at + '|' + Eye.resets) { W.epoch = Eye.at + '|' + Eye.resets; W.seen = []; } const c = W.seen.find((k) => dot(k.z, cam.z) > 0.997); if (c) return c.n++ > 7; W.seen.push({ z: cam.z, n: 0 }); return false; };
   const skyReset = () => { shaReset(); Sky.view = Sky.sent = null; Sky.id++; Sky.busy = false; Sky.photoDone = false; };
   function skyFeed(cam, now) {
-    if (Sky.state !== 'ready' || Sky.busy || now - (Sky.last || 0) < Math.max(150, Sky.ms * 0.4)) return;
+    if (Sky.state !== 'ready' || Sky.busy || now - (Sky.last || 0) < Math.max(V.held && settled(cam, Sky) ? 900 : 150, Sky.ms * 0.4)) return;
     const src = V.bg === 'camera' ? video : V.photo, w = src?.videoWidth || src?.width, h = src?.videoHeight || src?.height;
     if (!w || (V.bg === 'photo' && Sky.photoDone)) return;
     if (V.bg === 'camera' && V.sensor && V.speed > 25 && Sky.view && now - Sky.last < 1500) return; // smeared picture: keep turning the last good mask
@@ -303,7 +314,7 @@
   function shaFeed(cam, now) {
     const key = [S.W, S.hob, Math.round(R.az * 4), Math.round(R.d / 50)].join();
     if (Sha.key !== key) { Sha.key = key; Sha.photoDone = false; }
-    if (Sha.state !== 'ready' || Sha.busy || now - (Sha.last || 0) < Math.max(350, Sha.ms * 1.3)) return;
+    if (Sha.state !== 'ready' || Sha.busy || now - (Sha.last || 0) < Math.max(V.held && settled(cam, Sha) ? 4000 : 350, Sha.ms * 1.3)) return;
     const src = V.bg === 'camera' ? video : V.photo, w = src?.videoWidth || src?.width, h = src?.videoHeight || src?.height;
     if (!w || (V.bg === 'photo' && Sha.photoDone && dot(cam.z, Sha.sent?.z || cam.z) > 0.9999)) return;
     if (V.bg === 'camera' && V.sensor && V.speed > 25 && Sha.view && now - Sha.last < 2500) return;
@@ -381,7 +392,7 @@
       if (V.t >= 14 * 86400) { V.t = 14 * 86400; V.playing = false; }
       V.uiDirty = true;
     }
-    selfieStep(now);
+    selfieStep(now); follow(now);
     const tn = lens(), t = V.t, live = t > 0, c = P.cloud(S.W, Math.max(t, 0), S.hob);
     if (V.follow && V.bg === 'demo') { // tilt up with the cloud until the person drags
       const topEl = Math.atan2(c.topNow / 1000 - R.cam[2], Math.hypot(R.d, c.R * 0.5) / 1000) / D, half = Math.atan(tn[1]) / D;
@@ -417,7 +428,7 @@
     if (bs && (V.bg !== 'camera' || video.videoWidth)) {
       const f = lens(true), camera = V.bg === 'camera';
       V.burnW = clamp((V.burnW || 900) * (V.dtAvg > 0.05 ? 0.985 : V.dtAvg < 0.03 ? 1.005 : 1), 420, 1080); // lighter picture on weaker phones
-      burn.draw({ src: camera ? video : scene, uvk: camera ? [(front() ? -1 : 1) * tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
+      burn.draw({ src: camera ? video : scene, uvk: camera ? [(front() ? -1 : 1) * tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, map: !!V.held, steady: Eye.on && (V.speed || 0) < 20, skyStamp: Sky.view && mask === Sky.cv ? Sky.stamp || 0 : 0, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
       if (bc.hidden) bc.hidden = false;
     } else if (!bc.hidden) bc.hidden = true;
     if (gpu) {
@@ -595,12 +606,13 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 13', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 14', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
       `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
       ...(Seg.state === 'off' ? [] : [`Selfie: ${Seg.state}, ${Math.round(Seg.ms)} ms${Seg.err ? `, ${Seg.err}` : ''}`]),
+      `Holding on to the picture: ${V.held ? `${Eye.on ? 'yes' : 'searching'}, match ${Math.round(Eye.score * 100)}%, ${Eye.keys.length} places, ${Eye.ms.toFixed(1)} ms, started over ${Eye.resets} times` : 'off (starts with the explosion)'}`,
       `Shadows: ${Sha.state}${Sha.view ? `, ${Math.round(Sha.ms)} ms` : ''}${Sha.err ? `, ${Sha.err}` : ''}`,
       `Burning: ${burnErr ? `failed: ${burnErr.slice(0, 200)}` : burn ? `ok, ${$('burn').width} px` : 'missing'}`,
       `Errors: ${V.errs.slice(-3).join(' | ') || 'none'}`];
@@ -768,6 +780,6 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; else if (V.bg === 'camera') { S.yaw = 0; north = null; hist.length = 0; fuseReset(); V.sensor = false; } });
   demoCity(); solve(); lookAtBomb(); sync(); if (stage.clientWidth && stage.clientHeight) ui(Status.at(R, 0), view(), lens());
   if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
-  window.NE = { locked, pictureTime, F, lookAz, Sky, Sha, Me, Seg, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
+  window.NE = { locked, pictureTime, F, lookAz, Sky, Sha, Me, Seg, Eye, view, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
   requestAnimationFrame(frame);
 }
