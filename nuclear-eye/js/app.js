@@ -264,7 +264,7 @@
       };
     } catch (e) { Sky.state = 'failed'; Sky.err = String(e); }
   }
-  const skyReset = () => { Sky.view = Sky.sent = null; Sky.id++; Sky.busy = false; Sky.photoDone = false; };
+  const skyReset = () => { shaReset(); Sky.view = Sky.sent = null; Sky.id++; Sky.busy = false; Sky.photoDone = false; };
   function skyFeed(cam, now) {
     if (Sky.state !== 'ready' || Sky.busy || now - (Sky.last || 0) < Math.max(150, Sky.ms * 0.4)) return;
     const src = V.bg === 'camera' ? video : V.photo, w = src?.videoWidth || src?.width, h = src?.videoHeight || src?.height;
@@ -274,6 +274,42 @@
     const sent = { rot: V.rot || 0, x: cam.x, y: cam.y, z: cam.z, t: [w / 2 / f, h / 2 / f] }, id = Sky.id;
     Sky.busy = true; Sky.last = now; Sky.photoDone = V.bg === 'photo';
     createImageBitmap(src, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'medium' }).then((b) => { Sky.sent = sent; Sky.w.postMessage({ bitmap: b, id }, [b]); }).catch(() => { Sky.busy = false; Sky.photoDone = false; });
+  }
+
+  /* ---------- shadows printed by the flash: distances are worked out in the background, from the bomb's real direction ---------- */
+  const Sha = { state: 'off', cv: document.createElement('canvas'), view: null, busy: false, ms: 0, id: 0, stamp: 0 };
+  function shaStart() {
+    if (Sha.state !== 'off') return;
+    Sha.state = 'loading';
+    try {
+      Sha.w = new Worker('sky/shadow.js?v=12');
+      Sha.w.onerror = (e) => { Sha.state = 'failed'; Sha.err = e.message || 'worker'; };
+      Sha.w.onmessage = ({ data: d }) => {
+        if (d.ready) { Sha.state = 'ready'; return; }
+        Sha.busy = false;
+        if (d.error) { Sha.err = d.error; Sha.fails = (Sha.fails || 0) + 1; if (!Sha.sent || Sha.fails > 3) Sha.state = 'failed'; else Sha.photoDone = false; return; }
+        if (d.id !== Sha.id || !Sha.sent) return;
+        const g = Sha.cv.getContext('2d', { willReadFrequently: true }), keep = Sha.view && dot(Sha.view.z, Sha.sent.z) > 0.9999 && Sha.view.key === Sha.sent.key;
+        if (Sha.cv.width !== d.S) Sha.cv.width = Sha.cv.height = d.S;
+        const old = keep ? g.getImageData(0, 0, d.S, d.S).data : null, m = d.map;
+        if (old) for (let i = 0; i < m.length; i++) m[i] = m[i] * 0.35 + old[i] * 0.65; // a still phone gets a calm shadow
+        g.putImageData(new ImageData(m, d.S, d.S), 0, 0); Sha.view = Sha.sent; Sha.ms = d.ms; Sha.fails = 0; Sha.stamp++;
+      };
+    } catch (e) { Sha.state = 'failed'; Sha.err = String(e); }
+  }
+  const shaReset = () => { Sha.view = Sha.sent = null; Sha.id++; Sha.photoDone = false; };
+  function shaFeed(cam, now) {
+    const key = [S.W, S.hob, Math.round(R.az * 4), Math.round(R.d / 50)].join();
+    if (Sha.key !== key) { Sha.key = key; Sha.photoDone = false; }
+    if (Sha.state !== 'ready' || Sha.busy || now - (Sha.last || 0) < Math.max(350, Sha.ms * 1.3)) return;
+    const src = V.bg === 'camera' ? video : V.photo, w = src?.videoWidth || src?.width, h = src?.videoHeight || src?.height;
+    if (!w || (V.bg === 'photo' && Sha.photoDone && dot(cam.z, Sha.sent?.z || cam.z) > 0.9999)) return;
+    if (V.bg === 'camera' && V.sensor && V.speed > 25 && Sha.view && now - Sha.last < 2500) return;
+    const f = Math.max(w, h) / 2 / Math.tan((S.fov / 2) * D), el = Math.max(Math.atan2(S.hob - R.cam[2] * 1000, R.d), 24 * D), az = R.az * D;
+    // a far bomb stands low and its shadows would run out of the picture, so they are drawn as if it stood at least 24 degrees high
+    const L = [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)], sent = { key, rot: V.rot || 0, x: cam.x, y: cam.y, z: cam.z, t: [w / 2 / f, h / 2 / f] }, id = Sha.id;
+    Sha.busy = true; Sha.last = now; Sha.photoDone = V.bg === 'photo';
+    createImageBitmap(src, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'medium' }).then((b) => { Sha.sent = sent; Sha.w.postMessage({ bitmap: b, id, t: sent.t, light: { dir: [dot(L, cam.x), dot(L, cam.y), dot(L, cam.z)], up: [cam.x[2], cam.y[2], cam.z[2]] } }, [b]); }).catch(() => { Sha.busy = false; Sha.photoDone = false; });
   }
 
   /* ---------- drawing one frame ---------- */
@@ -324,11 +360,17 @@
     // scorched surroundings
     const sp = $('speed').value; V.anim = (V.anim || 0) + (V.playing ? dt * Math.min(1, sp === 'sweep' ? 1 : +sp) : 0);
     if (burn && burn.lost()) { burn = null; burnErr = 'graphics were reset'; }
+    let shadow = null;
+    if (burn && S.world && V.bg !== 'demo' && (V.bg !== 'camera' || video.videoWidth)) {
+      if (Sky.state !== 'loading' || t > 0) shaStart(); // after the roto, so that the two do not fight over the line
+      if (t > -3 && (t !== 0 || V.bg === 'photo')) shaFeed(cam, now);
+      if (Sha.view) { const live2 = V.sensor && V.bg === 'camera', q = live2 ? turnZ(Sha.view, (V.rot || 0) - Sha.view.rot) : cam; shadow = { x: q.x, y: q.y, z: q.z, t: lens(true), cv: Sha.cv, stamp: Sha.stamp }; }
+    }
     const bs = burn && S.world && Burn.strength(P, R, t, S.world === 2), bc = $('burn');
     if (bs && (V.bg !== 'camera' || video.videoWidth)) {
       const f = lens(true), camera = V.bg === 'camera';
       V.burnW = clamp((V.burnW || 900) * (V.dtAvg > 0.05 ? 0.985 : V.dtAvg < 0.03 ? 1.005 : 1), 420, 1080); // lighter picture on weaker phones
-      burn.draw({ src: camera ? video : scene, uvk: camera ? [tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, maxW: Math.round(V.burnW / 30) * 30, ...bs });
+      burn.draw({ src: camera ? video : scene, uvk: camera ? [tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
       if (bc.hidden) bc.hidden = false;
     } else if (!bc.hidden) bc.hidden = true;
     if (gpu) {
@@ -505,11 +547,12 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 11', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 12', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
       `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
+      `Shadows: ${Sha.state}${Sha.view ? `, ${Math.round(Sha.ms)} ms` : ''}${Sha.err ? `, ${Sha.err}` : ''}`,
       `Burning: ${burnErr ? `failed: ${burnErr.slice(0, 200)}` : burn ? `ok, ${$('burn').width} px` : 'missing'}`,
       `Errors: ${V.errs.slice(-3).join(' | ') || 'none'}`];
     $('checkOut').textContent = lines.join('\n'); $('checkOut').hidden = $('checkCopy').hidden = false;
@@ -667,6 +710,6 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; else if (V.bg === 'camera') { S.yaw = 0; north = null; hist.length = 0; fuseReset(); V.sensor = false; } });
   demoCity(); solve(); lookAtBomb(); sync(); if (stage.clientWidth && stage.clientHeight) ui(Status.at(R, 0), view(), lens());
   if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
-  window.NE = { locked, pictureTime, F, lookAz, Sky, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
+  window.NE = { locked, pictureTime, F, lookAz, Sky, Sha, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
   requestAnimationFrame(frame);
 }

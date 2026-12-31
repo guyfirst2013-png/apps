@@ -1,23 +1,27 @@
 /* NUCLEAR EYE: what the heat and the blast do to the place in the picture.
    Redraws the camera picture with scorching, burning plants, smoke and dust. Sky stays untouched, plants are found by colour.
-   It works on scenery: nothing here looks for people. */
+   Shadows printed by the flash come from sky/shadow.js. It works on scenery: nothing here looks for people. */
 (function (root) {
   const VS = `#version 300 es
   in vec2 a; out vec2 v; void main(){ v=a; gl_Position=vec4(a,0.,1.); }`;
   const FS = `#version 300 es
   precision highp float; in vec2 v; out vec4 o;
-  uniform sampler2D C,M,N; uniform vec2 uvk,tn,mT; uniform vec3 X,Y,Z,mX,mY,mZ; uniform float useMask,time;
+  uniform sampler2D C,M,N,D; uniform vec2 uvk,tn,mT,dT; uniform vec3 X,Y,Z,mX,mY,mZ,dX,dY,dZ; uniform float useMask,useSh,print,time;
   uniform vec4 k1; // scorch of plants, char of everything, fire, light of the fireball
   uniform vec4 k2; // dust, smoke, steam during the flash, ash
   float n(vec2 p){ return texture(N,p).r; }
   vec3 cam(vec2 q){ return texture(C,q*uvk*.5+.5).rgb; }
   vec3 dir(vec2 q){ return normalize(Z+X*q.x*tn.x+Y*q.y*tn.y); }
   float skyAt(vec2 q){ vec3 d=dir(q); vec2 m=vec2(dot(d,mX),dot(d,mY))/max(dot(d,mZ),.05)/mT; return useMask*smoothstep(.3,.7,texture(M,m*.5+.5).r); }
+  vec3 shadowAt(vec2 q){ // x: shadow of something towards the bomb, y: surface faces the bomb, z: near enough to be sure
+    vec3 d=dir(q); float f=dot(d,dZ); vec2 m=vec2(dot(d,dX),dot(d,dY))/max(f,.05)/dT; vec2 e=smoothstep(1.,.93,abs(m));
+    return useSh*step(.1,f)*e.x*e.y*texture(D,m*.5+.5).rgb;
+  }
   float plant(vec2 q){ // green against red and blue, averaged so single leaves do not flicker
     vec3 c=(cam(q)*2.+cam(q+vec2(.012,.006))+cam(q-vec2(.012,.006))+cam(q+vec2(-.007,.013)))/5.;
-    float s=c.r+c.g+c.b; return smoothstep(.025,.11,(2.*c.g-c.r-c.b)/(s+.12))*(1.-smoothstep(2.,2.5,s));
+    float s=c.r+c.g+c.b; return smoothstep(.025,.11,(2.*c.g-c.r-c.b)/(s+.12))*smoothstep(-.012,.03,(c.g-c.b)/(s+.12))*(1.-smoothstep(2.,2.5,s));
   }
-  float plantFast(vec2 q){ vec3 c=(cam(q)+cam(q+vec2(.010,.011)))*.5; float s=c.r+c.g+c.b; return smoothstep(.025,.11,(2.*c.g-c.r-c.b)/(s+.12))*(1.-smoothstep(2.,2.5,s)); }
+  float plantFast(vec2 q){ vec3 c=(cam(q)+cam(q+vec2(.010,.011)))*.5; float s=c.r+c.g+c.b; return smoothstep(.025,.11,(2.*c.g-c.r-c.b)/(s+.12))*smoothstep(-.012,.03,(c.g-c.b)/(s+.12))*(1.-smoothstep(2.,2.5,s)); }
   void main(){
     vec3 rd=dir(v), c=cam(v); vec2 w=vec2(atan(rd.x,rd.y),asin(rd.z)); // fixed to the world, not to the screen
     float sky=skyAt(v), fg=1.-sky, pl=plant(v)*fg, L=dot(c,vec3(.3,.59,.11));
@@ -33,11 +37,18 @@
     vec3 soot=L*vec3(.30,.265,.24)*(.55+.75*fine)+vec3(.012);
     col=mix(col,soot,fg*ch*.9);
     col=mix(col,col*vec3(.82,.74,.66),fg*k1.y*.5);
+    // the flash bleaches what it can see. Behind a pole, a railing or a car the surface keeps its old dark colour: the shadow stays
+    vec3 sh=shadowAt(v); float shade=smoothstep(.36,.6,sh.x)*sh.z, hard=fg*(1.-pl);
+    float seen=hard*sh.y*sh.z*print;
+    vec3 grey=mix(vec3(L),c,.35), pale=pow(clamp(grey,0.,1.),vec3(.62))*vec3(1.06,1.0,.92)*(.9+.2*fine)+.05;
+    col=mix(col,pale,seen*(1.-shade)*(.9-.3*ch));
+    col=mix(col,grey*vec3(.27,.255,.25)+vec3(.01),seen*shade*.93);
     // glowing edges
     float crack=smoothstep(.055,.0,abs(fine-.5))*smoothstep(.45,.7,mid);
     col+=vec3(1.,.28,.05)*crack*fg*(pl*k1.z*1.1+(1.-pl)*k1.y*k1.z*.22);
     // the fireball lights the place
-    col=mix(col,col*(1.+k1.w*vec3(1.9,1.25,.7)),fg);
+    float open=mix(1.,.12+1.25*sh.y*(1.-shade),useSh);
+    col=mix(col,col*(1.+k1.w*open*vec3(1.9,1.25,.7))*mix(1.,.55,k1.w*shade*sh.y),fg);
     // flames: every plant below this point sends fire up here
     if(k1.z>.01){
       float f=0.; vec2 sway=(vec2(n(w*3.+vec2(0.,-time*.35)),n(w*3.+vec2(.5,-time*.3)))-.5);
@@ -66,7 +77,7 @@
     const a = gl.getAttribLocation(pr, 'a'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     const U = {}, u = (n) => (U[n] ??= gl.getUniformLocation(pr, n));
     const tex = (i, wrap) => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, x] of [['MIN_FILTER', 'LINEAR'], ['MAG_FILTER', 'LINEAR'], ['WRAP_S', wrap], ['WRAP_T', wrap]]) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[x]); return t; };
-    tex(0, 'CLAMP_TO_EDGE'); tex(1, 'CLAMP_TO_EDGE'); tex(2, 'REPEAT');
+    tex(0, 'CLAMP_TO_EDGE'); tex(1, 'CLAMP_TO_EDGE'); tex(2, 'REPEAT'); tex(3, 'CLAMP_TO_EDGE');
     { // tiling cloud noise, evened out so that its values spread over 0..1
       const S = 256, d = new Float32Array(S * S), sm = (x) => x * x * (3 - 2 * x); let seed = 5; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
       for (const [f, amp] of [[8, 0.5], [16, 0.27], [32, 0.14], [64, 0.09]]) { const g = Float32Array.from({ length: f * f }, rnd), q = (x, y) => g[(y % f) * f + (x % f)];
@@ -74,7 +85,7 @@
       const b = new Uint8Array(S * S); for (let i = 0; i < b.length; i++) b[i] = Math.max(0, Math.min(255, ((d[i] - 0.5) * 2 + 0.5) * 255));
       gl.activeTexture(gl.TEXTURE2); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, S, S, 0, gl.RED, gl.UNSIGNED_BYTE, b);
     }
-    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.uniform1i(u('C'), 0); gl.uniform1i(u('M'), 1); gl.uniform1i(u('N'), 2);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.uniform1i(u('C'), 0); gl.uniform1i(u('M'), 1); gl.uniform1i(u('N'), 2); gl.uniform1i(u('D'), 3); let shadowOf = null;
     gl.viewport(0, 0, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, 3);
     return { lost: () => gl.isContextLost(), draw(p) {
       const w = Math.min(p.maxW, Math.round(canvas.clientWidth * Math.min(devicePixelRatio, 2.5))), h = Math.max(2, Math.round((w * canvas.clientHeight) / canvas.clientWidth));
@@ -82,6 +93,8 @@
       gl.viewport(0, 0, w, h);
       gl.activeTexture(gl.TEXTURE0); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, p.src);
       if (p.mask) { gl.activeTexture(gl.TEXTURE1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.mask); }
+      const q = p.shadow; gl.uniform1f(u('useSh'), q ? 1 : 0); gl.uniform1f(u('print'), p.print);
+      if (q) { if (shadowOf !== q.stamp) { gl.activeTexture(gl.TEXTURE3); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, q.cv); shadowOf = q.stamp; } gl.uniform3fv(u('dX'), q.x); gl.uniform3fv(u('dY'), q.y); gl.uniform3fv(u('dZ'), q.z); gl.uniform2fv(u('dT'), q.t); }
       for (const k of ['X', 'Y', 'Z', 'mX', 'mY', 'mZ']) gl.uniform3fv(u(k), p[k]);
       for (const k of ['uvk', 'tn', 'mT']) gl.uniform2fv(u(k), p[k]);
       gl.uniform4fv(u('k1'), p.k1); gl.uniform4fv(u('k2'), p.k2); gl.uniform1f(u('useMask'), p.mask ? 1 : 0); gl.uniform1f(u('time'), p.time);
@@ -100,7 +113,8 @@
     const dust = hit ? st(0.7, 6, psi) * st(0, 0.5, since) * (0.25 + 0.75 * Math.exp(-since / 90)) * Math.exp(-since / 2400) : 0;
     const k1 = [st(3, 13, H), st(9, 32, H) * 0.95, fire, P.clamp(Math.log2(1 + suns / 6) / 5, 0, 1) * 0.9];
     const k2 = [dust, st(0.05, 0.6, fire) * st(4, 90, t) * 0.75, st(5, 20, H) * Math.exp(-t / 6) * st(0, 0.4, t) * 0.6, st(60, 1800, t) * st(8, 20, H)];
-    return Math.max(...k1, ...k2) > 0.015 ? { k1, k2 } : null;
+    const print = st(3, 16, H); // stone and asphalt change colour in the flash
+    return Math.max(...k1, ...k2) > 0.015 ? { k1, k2, print } : null;
   }
   root.Burn = { create, strength };
 })(window);
