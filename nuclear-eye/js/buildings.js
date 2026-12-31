@@ -50,17 +50,51 @@
     else if (burning && level > 0 && level < 4) text += ', on fire';
     return { level, burning, text, fall: hit && b.end >= 4 ? P.clamp((t - b.arrive) / 4, 0, 1) : 0 };
   }
-  async function fetchOSM(lat, lon, radius) {
-    const q = `[out:json][timeout:25];way["building"](around:${radius},${lat.toFixed(5)},${lon.toFixed(5)});out tags geom 2500;`;
-    let last;
-    for (const host of ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter']) {
+  // Three free sources, tried in order. Each place is kept on the phone, so it is asked for only once.
+  const SERVERS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
+  const wait = (ms) => (AbortSignal.timeout ? { signal: AbortSignal.timeout(ms) } : {});
+  async function fetchOSM(lat, lon, radius, tilesOnly) {
+    const key = `ne-b2:${lat.toFixed(3)},${lon.toFixed(3)}`;
+    try { const c = JSON.parse(localStorage.getItem(key)); if (c) return fromOSM(c, lat, lon); } catch { /* not saved */ }
+    const q = `[out:json][timeout:20];way["building"](around:${radius},${lat.toFixed(5)},${lon.toFixed(5)});out tags geom 2500;`;
+    let json = null;
+    if (!tilesOnly) for (const host of SERVERS) {
       try {
-        const r = await fetch(host, { method: 'POST', body: new URLSearchParams({ data: q }) });
-        if (!r.ok) throw new Error('HTTP ' + r.status);
-        return fromOSM(await r.json(), lat, lon);
-      } catch (e) { last = e; }
+        const r = await fetch(host, { method: 'POST', body: new URLSearchParams({ data: q }), ...wait(15000) });
+        const j = r.ok ? await r.json() : null;
+        if (j && j.elements && j.elements.length) { json = { elements: j.elements.map(slim) }; break; }
+      } catch { /* next source */ }
     }
-    throw last;
+    json = json || (await fromTiles(lat, lon, radius));
+    try {
+      const old = Object.keys(localStorage).filter((k) => k.startsWith('ne-b2:')); if (old.length >= 5) localStorage.removeItem(old[0]);
+      localStorage.setItem(key, JSON.stringify(json));
+    } catch { /* storage full or off */ }
+    return fromOSM(json, lat, lon);
+  }
+  const KEEP = ['building', 'building:levels', 'building:material', 'height', 'start_date', 'building:start_date', 'name', 'name:en', 'addr:street', 'addr:housenumber'];
+  const slim = (e) => ({ id: e.id, tags: Object.fromEntries(KEEP.filter((k) => e.tags && e.tags[k]).map((k) => [k, e.tags[k]])),
+    geometry: (e.geometry || []).map((g) => ({ lat: +g.lat.toFixed(6), lon: +g.lon.toFixed(6) })) });
+  // OpenFreeMap map tiles: shapes and heights, without type or year
+  async function fromTiles(lat, lon, radius) {
+    const info = await (await fetch('https://tiles.openfreemap.org/planet', wait(15000))).json(), n = 2 ** 14;
+    const tx = (lo) => Math.floor(((lo + 180) / 360) * n), ty = (la) => Math.floor(((1 - Math.asinh(Math.tan((la * Math.PI) / 180)) / Math.PI) / 2) * n);
+    const dy = radius / 110574, dx = radius / (111320 * Math.cos((lat * Math.PI) / 180)), jobs = [];
+    for (let x = tx(lon - dx); x <= tx(lon + dx); x++) for (let y = ty(lat + dy); y <= ty(lat - dy); y++) jobs.push((async () => {
+      const r = await fetch(info.tiles[0].replace('{z}', 14).replace('{x}', x).replace('{y}', y), wait(15000)); if (!r.ok) return [];
+      const layer = root.readTile(await r.arrayBuffer()).layers.building, out = [];
+      for (let i = 0; layer && i < layer.length; i++) {
+        const f = layer.feature(i).toGeoJSON(x, y, 14), h = f.properties.render_height;
+        for (const poly of f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [f.geometry.coordinates]) {
+          const c = poly[0][0]; if (Math.hypot((c[0] - lon) / dx, (c[1] - lat) / dy) > 1) continue;
+          out.push({ id: Math.round((c[0] * 1e5 + c[1] * 1e6) % 1e7), tags: h && h !== 5 ? { building: 'yes', height: String(h) } : { building: 'yes' }, geometry: poly[0].map((p) => ({ lat: +p[1].toFixed(6), lon: +p[0].toFixed(6) })) });
+        }
+      }
+      return out;
+    })());
+    const elements = (await Promise.all(jobs)).flat();
+    if (!elements.length) throw new Error('no buildings');
+    return { elements };
   }
   function fromOSM(json, lat, lon) {
     const kx = 111320 * Math.cos((lat * Math.PI) / 180), ky = 110574;

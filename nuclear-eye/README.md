@@ -16,10 +16,10 @@ On a computer, double-click index.html to run the sample city or load a photo.
 - js/buildings.js: building types, damage limits, OpenStreetMap loading
 - js/render.js: the 3D cloud (WebGL2 shader)
 - js/app.js: camera, compass, roto, map, timeline, interface
-- vendor/: Leaflet 1.9.4 (map), geomagnetism 0.2.0 (magnetic north correction)
+- vendor/: Leaflet 1.9.4 (map), geomagnetism 0.2.0 (magnetic north correction), Mapbox vector-tile and pbf (reads OpenFreeMap building tiles)
 
 ## Online services (free, no key, fair-use limits)
-OpenStreetMap tiles, Nominatim (address search), Overpass (buildings), Open-Meteo (ground height, wind, visibility).
+OpenStreetMap tiles, Nominatim (address search), Overpass with OpenFreeMap as backup (buildings, saved on the phone per place), Open-Meteo (ground height, wind, visibility).
 If one stops working, only that part of the app is lost.
 
 ## Accuracy

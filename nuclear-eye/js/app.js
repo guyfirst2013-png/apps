@@ -107,6 +107,10 @@
     }
     return out.sort((p, q) => q.d - p.d);
   }
+  function roof(b, pr, hgt) { // seen only from above
+    const z = hgt - S.eye - 1.6; if (z > -0.3) return null;
+    const q = b.poly.map((p) => pr([...p, z])); return q.some((p) => p[2] < 1) ? null : q;
+  }
   const path = (g, q) => { g.beginPath(); q.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath(); };
   const inView = (b, z) => b.x * z[0] + b.y * z[1] > -20;
   function drawDemo(cam, tn, t, flash) {
@@ -141,6 +145,8 @@
           sc.fill();
         }
       }
+      const top2 = roof(b, pr, hgt);
+      if (top2) { const k = c([22, 23, 30], [168, 162, 152]).map((x, i) => Math.round(P.lerp(x * tone * (s.level > 1 ? 0.45 : 1), bot[i], haze) + flash * 60)); sc.fillStyle = `rgb(${k})`; path(sc, top2); sc.fill(); }
     }
   }
   function drawPhoto() {
@@ -467,12 +473,12 @@
       solve(); sync(); e.target.textContent = 'Live weather loaded';
     } catch { e.target.textContent = 'Live weather is not available on this page'; }
   };
-  function demoCity() { V.sampleOn = true; const [e, n] = offset(S.me, S.gz); V.list = Buildings.sample((Math.atan2(e, n) / D + 360) % 360); set('bldNote', 'This is an invented sample city. Real buildings load from OpenStreetMap when the app runs on its own web address.'); }
+  function demoCity() { V.sampleOn = true; const [e, n] = offset(S.me, S.gz); V.list = Buildings.sample((Math.atan2(e, n) / D + 360) % 360); set('bldNote', 'This is an invented sample city. Real buildings load by themselves when the camera is on, or with the button above.'); }
   async function loadBuildings(quiet) {
     const key = S.me.lat.toFixed(3) + S.me.lon.toFixed(3); if (quiet && V.listFor === key) return;
     set('bldNote', 'Loading buildings.');
-    try { const l = await Buildings.fetchOSM(S.me.lat, S.me.lon, 700); if (V.bg === 'demo' && quiet) return; V.list = l; V.sampleOn = false; V.listFor = key; V.dirty = true; set('bldNote', `${l.length} buildings within 700 m, from OpenStreetMap contributors. Where the type or year is missing, the app guesses from size and country.`); }
-    catch { set('bldNote', 'Real buildings could not be loaded here. They need the version that runs on its own web address.'); }
+    try { const l = await Buildings.fetchOSM(S.me.lat, S.me.lon, 700, /buildings=tiles/.test(location.search)); if (V.bg === 'demo' && quiet) return; V.list = l; V.sampleOn = false; V.listFor = key; V.dirty = true; set('bldNote', `${l.length} buildings within 700 m, from OpenStreetMap contributors. Where the type or year is missing, the app guesses from size and country.`); }
+    catch { set('bldNote', 'Real buildings could not be loaded right now. Check the connection and try again. Everything else keeps working.'); }
   }
   $('loadB').onclick = () => loadBuildings(false);
 
