@@ -7,7 +7,7 @@
   const xAt = (t) => { if (t <= TL[0][1]) return 0; let i = 0; while (i < TL.length - 2 && t > TL[i + 1][1]) i++; const [a, p] = TL[i], [b, q] = TL[i + 1]; return Math.min(1, a + ((b - a) * Math.log(t / p)) / Math.log(q / p)); };
   const S = Object.assign({
     W: 300, hob: 800, gz: { lat: 32.09, lon: 34.664 }, me: { lat: 32.0809, lon: 34.7806 }, eye: 24, place: 'open',
-    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto', lag: 40, world: 1, selfD: 6000,
+    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto', lag: 40, world: 1, selfD: 6000, full: false, mic: true, words: true, kind: 'nuke', nuke: null, fut: { ...Future.START }, rock: { L: 60, v: 17, el: 40, from: 60, kind: 'stone' },
   }, load());
   S.yaw = 0; // a direction fix belongs to one session only
   S.roto = S.roto ? 1 : 0; // older versions also had a map mask here
@@ -27,6 +27,10 @@
   const compass = (a) => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round((((a % 360) + 360) % 360) / 45) % 8];
   let R; // solved scenario
   function solve() {
+    V.rock = S.kind === 'rock' ? Rock.solve({ ...S.rock }) : null; V.fut = S.kind === 'fut' ? Future.solve(S.fut = { ...Future.START, ...S.fut }) : null;
+    if (V.fut) { V.rock = V.fut.rock || null; S.W = V.fut.W; S.hob = V.fut.hob; } else if (V.rock) { S.W = V.rock.W; S.hob = V.rock.hob; }
+    V.fly = V.fut ? V.fut.fly : V.rock ? { v: V.rock.v, el: V.rock.el, from: S.rock.from, size: clamp(Math.cbrt(V.rock.L / 20) * 1.6, 0.35, 40), tint: 0, fall: V.rock.fall, smoke: 1, count: 1 } : null; V.moon = !!V.fut?.moon;
+    P.setRock(V.rock, V.fut?.clean || 0);
     const me = V.self && V.bg === 'camera', [e, n] = me ? [-S.selfD, 0] : offset(S.gz, S.me), rise = me ? 0 : V.altMe - V.altGz; // a selfie needs no map: only yield, height and distance
     R = Status.solve({ W: S.W, h: S.hob, east: e, north: n, up: S.eye + rise, vis: S.vis, windKmh: S.wind, windFrom: S.from, place: S.place });
     R.az = (Math.atan2(-e, -n) / D + 360) % 360; // direction from me to ground zero
@@ -329,14 +333,14 @@
   const Seg = Selfie.Seg, Me = { cv: Selfie.make(256, 256), view: null, last: 0, phase: 0 };
   function selfMask(now) { // sky from the roto, the person on top in pure green. Indoors, without any sky, the explosion simply replaces the room
     Seg.start();
-    if (Seg.state === 'ready' && !Seg.busy && now - Me.last > Math.max(60, Seg.ms * 0.8)) {
-      Me.last = now; const c = view(), at = { rot: V.rot || 0, x: neg(c.x), y: c.y, z: c.z };
+    if (Seg.state === 'ready' && !Seg.busy && now - Me.last > (front() ? Math.max(60, Seg.ms * 0.8) : Me.alone > 3 ? 2000 : Math.max(220, Seg.ms * 4))) {
+      Me.last = now; const c = flip(view()), who = V.self, at = { rot: V.rot || 0, x: c.x, y: c.y, z: c.z };
       Seg.cut(video).then((p) => {
-        if (!p || !front()) return;
+        if (!p || V.self !== who || V.bg !== 'camera' || !Sky.view) return;
         const g = Me.cv.getContext('2d', { willReadFrequently: true });
         if (Sky.stamp !== Me.sky) { Me.sky = Sky.stamp; const d = Sky.cv.getContext('2d').getImageData(0, 0, Sky.cv.width, Sky.cv.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i] > 128; Me.open = n / (d.length / 4) > 0.04; }
-        if (Me.open) g.drawImage(Sky.cv, 0, 0, 256, 256); else { g.fillStyle = '#ff0'; g.fillRect(0, 0, 256, 256); }
-        const q = p.getContext('2d'); q.globalCompositeOperation = 'source-in'; q.fillStyle = '#0f0'; q.fillRect(0, 0, 256, 256); g.drawImage(p, 0, 0); Me.view = at;
+        if (Me.open || !front()) g.drawImage(Sky.cv, 0, 0, 256, 256); else { g.fillStyle = '#ff0'; g.fillRect(0, 0, 256, 256); }
+        const q = p.getContext('2d'); if (!front()) { const d = q.getImageData(0, 0, 256, 256).data; let n = 0; for (let i = 3; i < d.length; i += 64) n += d[i] > 150; Me.alone = n > 60 ? 0 : (Me.alone || 0) + 1; if (Me.alone) { Me.view = null; return; } } q.globalCompositeOperation = 'source-in'; q.fillStyle = '#0f0'; q.fillRect(0, 0, 256, 256); g.drawImage(p, 0, 0); Me.view = at;
       });
     }
     return Me.view && { cv: Me.cv, view: Me.view };
@@ -365,7 +369,7 @@
     }
     if (Me.phase === 3 && Me.poster && now - Me.at > 7600) { Me.phase = 4; showPrint('poster'); }
   }
-  function showPrint(which) { const src = Me[which]; if (!src) return; Me.which = which; const c = $('printCv'); c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0); $('print').hidden = false; for (const b of document.querySelectorAll('[data-print]')) b.setAttribute('aria-pressed', b.dataset.print === which); }
+  function showPrint(which) { const src = Me[which]; if (!src) return; $('printVid').hidden = true; $('printVid').pause(); $('printCv').hidden = false; document.querySelectorAll('[data-print]').forEach((b) => (b.hidden = false)); Me.which = which; const c = $('printCv'); c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0); $('print').hidden = false; for (const b of document.querySelectorAll('[data-print]')) b.setAttribute('aria-pressed', b.dataset.print === which); }
 
   /* ---------- drawing one frame ---------- */
   let gpu = null, gpuErr = '';
@@ -386,7 +390,8 @@
     if (now - sunAt > 20000) { sun = sunPos(); sunAt = now; }
     if (V.playing) {
       const v = $('speed').value;
-      if (V.t <= 0) V.t = V.t + real >= 0 ? 1e-4 : V.t + real; // the countdown always runs in real time
+      if (V.t < 0 && V.fly && V.t > -V.fly.fall && +v < 1) V.t = V.t + real * +v >= 0 ? 1e-4 : V.t + real * +v; // slow motion shows the fall too
+      else if (V.t <= 0) V.t = V.t + real >= 0 ? 1e-4 : V.t + real; // the countdown always runs in real time
       else if (v === 'sweep') V.t = tAt(Math.min(1, xAt(V.t) + dt / 40));
       else V.t += real * +v * (+v === 1 && Me.phase === 2 && now - Me.at > 1800 ? 5 : 1); // nobody holds a face for half a minute: the selfie gets its mushroom sooner
       if (V.t >= 14 * 86400) { V.t = 14 * 86400; V.playing = false; }
@@ -405,7 +410,9 @@
     const slow = !V.playing || +$('speed').value < 1 || $('speed').value === 'sweep', want = S.eyeMode === 'auto' ? +slow : +(S.eyeMode === 'film');
     // real time starts with bare eyes at once, no fade out of the filter
     V.film = V.film === undefined || !want || t <= 0 ? want : V.film + (want - V.film) * Math.min(1, dt * 5);
-    const raw = clamp(Math.max(Math.log2(1 + rate / 2) / 7.5, pulse), 0, 1), flash = raw * P.lerp(1 / (1 + (t / 3) ** 2), 1, V.film);
+    const fall = V.fly && t < 0 && t > -V.fly.fall ? V.fly : null; // still on its way down, already lighting up the place
+    const pre = V.moon ? (t < 0 ? clamp((t + 1.5) / 1.5, 0, 1) * 0.6 : Math.exp(-t / 4)) * (t !== 0) : V.fly && !V.fut?.clean && t < 3 ? clamp(Math.log10(1 + S.W / Math.max((R.slant / 1000) ** 2, 1)) * 0.3, 0, 0.85) * Math.exp(-Math.abs(t) / (t < 0 ? 1.3 : 0.9)) * (t < 0 && !fall ? 0 : 1) * (t === 0 ? 0 : 1) : 0;
+    const raw = clamp(Math.max(Math.log2(1 + rate / 2) / 7.5, pulse, pre), 0, 1), flash = raw * P.lerp(1 / (1 + (t / 3) ** 2), 1, V.film);
     if (V.bg === 'demo') drawDemo(cam, tn, t, flash * (1 - V.film)); else if (V.bg === 'photo') drawPhoto(); else if (scene.width) scene.width = 0;
     const need = S.roto > 0; let mv = { x: cam.x, y: cam.y, z: cam.z, t: tn }, mask = maskC;
     if (need && V.bg !== 'demo') { skyStart(); skyFeed(flip(cam), now); }
@@ -413,6 +420,7 @@
       mask = Sky.cv; const live2 = V.sensor && V.bg === 'camera'; // without sensors the picture and the mask stay together
       const f = lens(true); mv = live2 ? { ...turnZ(Sky.view, (V.rot || 0) - Sky.view.rot), t: f } : { x: cam.x, y: cam.y, z: cam.z, t: f };
       if (front()) { const c = selfMask(now); if (c) { mask = c.cv; mv = { ...(live2 ? turnZ(c.view, (V.rot || 0) - c.view.rot) : flip(cam)), t: f }; } }
+      else if (V.bg === 'camera' && S.world && t !== 0) { const c = selfMask(now); if (c) { mask = c.cv; mv = { ...(live2 ? turnZ(c.view, (V.rot || 0) - c.view.rot) : cam), t: f }; } } // people close to the camera stay unharmed
       else if (!live2) mv = { ...flip(cam), t: f };
     } else if (need && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
     // scorched surroundings
@@ -428,35 +436,65 @@
     if (bs && (V.bg !== 'camera' || video.videoWidth)) {
       const f = lens(true), camera = V.bg === 'camera';
       V.burnW = clamp((V.burnW || 900) * (V.dtAvg > 0.05 ? 0.985 : V.dtAvg < 0.03 ? 1.005 : 1), 420, 1080); // lighter picture on weaker phones
-      burn.draw({ src: camera ? video : scene, uvk: camera ? [(front() ? -1 : 1) * tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, map: !!V.held, steady: Eye.on && (V.speed || 0) < 20, skyStamp: Sky.view && mask === Sky.cv ? Sky.stamp || 0 : 0, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
+      burn.draw({ src: camera ? video : scene, uvk: camera ? [(front() ? -1 : 1) * tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, map: !!V.held, steady: Eye.on && (V.speed || 0) < 20, skyStamp: Sky.view && (mask === Sky.cv || mask === Me.cv) ? Sky.stamp || 0 : 0, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
       if (bc.hidden) bc.hidden = false;
     } else if (!bc.hidden) bc.hidden = true;
     if (gpu) {
       const heat = live ? 1.35 * Math.exp((-1.7 * t) / c.cool) : 0, cl = Math.exp(-Math.pow(t / (c.tau * 0.25), 2) * 0.2);
       const shockR = P.shockRadius(S.W, Math.max(t, 0)) / 1000, engulf = clamp((Math.max(c.R, c.stemR * 3.5) / Math.max(R.d, 1) - 0.8) * 4, 0, 1);
       const dust = Math.max(c.stemR * (1.2 + 2.6 * c.k), 1) / 1000;
-      gpu.draw(live && c.fade > 0.01 ? {
+      let fly = {}; if (V.fly && !V.moon) { const a = V.fly.from * D, e = V.fly.el * D; fly = { mb: [0, 0, S.hob / 1000], md: [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)], mt: [t < 0 ? -t * V.fly.v : 0, V.fly.v, t > 1200 || (!live && !fall) ? 0 : V.fly.size, Math.max(t, 0)], mk: [V.fly.tint, V.fly.smoke, V.fly.count, now / 1000] }; }
+      if (V.moon && t < 25) { const m = Future.moon(t < 0 ? 1 + t / 60 : 1), a = R.az * D, e = P.lerp(38, 55, clamp(1 + t / 60, 0, 1)) * D; fly = { mo: [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e), Math.min(m.a, 1.57)], mc: [m.crack, clamp((sun.el + 6) / 16, 0, 1), t > 0 ? 0 : 1, now / 1000], sharp: t <= 0 }; }
+      gpu.draw((live && c.fade > 0.01) || fall || V.moon && t <= 0 ? {
+        ...fly,
         cam: R.cam, X: cam.x, Y: cam.y, Z: cam.z, tn,
-        cap: [c.R / 1000, c.H / 1000, c.z / 1000], stem: [c.stemR / 1000, c.stemTop / 1000, c.k > 0.004 ? c.stemStrength : 0, dust],
-        st: [c.morph, heat, 1.6 * Math.log(1 + (t / c.tau) * 9), c.fade], fx: [flash, clamp(heat, 0, 1.2) * 0.85 * cl, shockR, live && shockR > (c.fb / 1000) * 1.1 ? 0.3 * Math.exp(-shockR / (0.9 * Math.cbrt(S.W))) : 0],
+        cap: [Math.max(c.R, 1) / 1000, Math.max(c.H, 1) / 1000, c.z / 1000], stem: [c.stemR / 1000, c.stemTop / 1000, c.k > 0.004 ? c.stemStrength : 0, dust],
+        st: [c.morph, heat, 1.6 * Math.log(1 + (Math.max(t, 0) / c.tau) * 9), live ? c.fade : 0], fx: [flash, clamp(heat, 0, 1.2) * 0.85 * cl, shockR, live && shockR > (c.fb / 1000) * 1.1 ? 0.3 * Math.exp(-shockR / (0.9 * Math.cbrt(S.W))) : 0],
         sun: unit([sun.dir[0], sun.dir[1], Math.max(sun.dir[2], 0.4)]), day: [clamp((sun.el + 6) / 16, 0, 1), clamp(1 - sun.el / 20, 0, 1)],
-        film: V.film, floorZ: need && V.bg !== 'demo' ? (-R.d / 1000) * 0.045 : 0, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, roto: 1 - engulf,
+        film: fall ? 1 : V.film, floorZ: need && V.bg !== 'demo' ? (-R.d / 1000) * 0.045 : 0, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, roto: 1 - engulf,
       } : null, dt);
     }
-    selfieSnap(now, tn);
+    selfieSnap(now, tn); filmFrame(now, st);
     if (st.hit && !wasHit && V.playing && R.psi > 0.08) boom();
     wasHit = st.hit;
+    if (V.rock?.quake > 3 && live) { const at = R.d / 5000, felt = V.rock.quake - (R.d < 60000 ? 0.0238 * R.d / 1000 : 0.0048 * R.d / 1000 + 1.1644); if (t > at && !V.shook && V.playing) { V.shook = true; if (felt > 3 && S.snd) { V.shakes = (V.shakes || 0) + 1; stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake'); navigator.vibrate?.([80, 40, 80, 40, 200]); toast(`Earthquake, magnitude ${V.rock.quake.toFixed(1)}. The ground was faster than the air.`, 5000); } } } if (t <= 0) V.shook = false;
     if (V.uiDirty || now - V.uiAt > 160) { ui(st, cam, tn); V.uiAt = now; V.uiDirty = false; }
   }
   let audio;
+  /* ---------- full screen and recording ---------- */
+  const sound = () => { audio ??= new AudioContext(); audio.resume(); return audio; };
+  function layout() { document.body.classList.toggle('full', front() || S.full && V.bg !== 'demo' || Film.on || !!V.filming); document.body.classList.toggle('selfie', !!front()); }
+  function filmFrame(now, st) {
+    const b = $('rec'), run = Film.on ? Math.floor((now - Film.at) / 1000) : 0; if (b.dataset.on !== String(Film.on)) { b.dataset.on = Film.on; b.setAttribute('aria-label', Film.on ? 'Stop recording' : 'Record video'); } set('recTime', Film.on ? `${Math.floor(run / 60)}:${String(run % 60).padStart(2, '0')}` : '');
+    if (!Film.on) return; if (run >= 180) { filmStop(); return; }
+    const pr = !$('print').hidden && $('printVid').hidden, camera = V.bg === 'camera';
+    if (pr && V.printAt === undefined) V.printAt = now; if (!pr) V.printAt = undefined;
+    if (stage.classList.contains('shake') && V.shakeEl !== V.shakes) { V.shakeEl = V.shakes; V.shakeEnd = now + 1260; }
+    Film.frame({ base: (g, w, h) => {
+        if (camera && $('burn').hidden) { const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return; const k = Math.max(w / vw, h / vh); g.save(); if (front()) { g.translate(w, 0); g.scale(-1, 1); } g.drawImage(video, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k); g.restore(); }
+        else if (!camera && $('burn').hidden && scene.width) g.drawImage(scene, 0, 0, w, h);
+      }, layers: [...($('burn').hidden || !$('burn').width ? [] : [$('burn')]), ...(gpu ? [$('gl')] : [])], shake: now < (V.shakeEnd || 0), count: !$('count3').hidden && $('count3').textContent, print: pr && { cv: $('printCv'), white: clamp(1 - (now - V.printAt) / 1400, 0, 1) },
+      head: S.words && V.t !== 0 && !(V.t < 0 && !V.fly) && $('head').textContent, sub: $('sub').textContent, level: st.level });
+  }
+  async function filmStart() {
+    if (!Film.able()) { toast('This browser cannot record video.'); return; }
+    V.filming = true; layout(); const a = sound(); if (S.mic) toast('Your phone may ask for the microphone. Say no and you get the video with the explosion sound only.', 4000);
+    await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+    const ok = await Film.start(stage.clientWidth, stage.clientHeight, a, S.mic); V.filming = false; layout();
+    if (!ok) toast(`Recording did not start. ${Film.err}`, 9000); else { $('toast').hidden = true; if (S.mic && Film.mic !== 'on') toast('No microphone, so only the explosion is recorded.', 3000); try { V.awake = await navigator.wakeLock?.request('screen'); } catch { /* the screen may switch off */ } }
+  }
+  async function filmStop() {
+    const blob = await Film.stop(); V.awake?.release?.(); V.awake = null; layout(); if (!blob) { toast(`Nothing was recorded. ${Film.err}`, 8000); return; }
+    const v = $('printVid'); if (v.src) URL.revokeObjectURL(v.src); v.src = URL.createObjectURL(blob); Me.which = 'video'; v.hidden = false; $('printCv').hidden = true; $('print').hidden = false; document.querySelectorAll('[data-print]').forEach((b) => (b.hidden = true)); v.play().catch(() => {}); V.playing = false;
+  }
   function boom() {
     if (!S.snd) return;
     const p = clamp(R.psi / 3, 0.05, 1);
-    if (R.psi > 0.3) { stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake'); navigator.vibrate?.([300, 60, 500]); }
+    if (R.psi > 0.3) { V.shakes = (V.shakes || 0) + 1; stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake'); navigator.vibrate?.([300, 60, 500]); }
     try {
       audio ??= new AudioContext(); const n = audio.sampleRate * 7, b = audio.createBuffer(1, n, audio.sampleRate), d = b.getChannelData(0); let l = 0;
       for (let i = 0; i < n; i++) { l = l * 0.985 + (Math.random() * 2 - 1) * 0.15; d[i] = l * Math.exp((-3.4 * i) / n) * (i < 200 ? i / 200 : 1); }
-      const s = audio.createBufferSource(), g = audio.createGain(); s.buffer = b; g.gain.value = 0.25 + p; s.connect(g).connect(audio.destination); s.start();
+      const s = audio.createBufferSource(), g = audio.createGain(); s.buffer = b; g.gain.value = 0.25 + p; s.connect(g).connect(audio.destination); if (Film.out) g.connect(Film.out); s.start();
     } catch { /* no sound available */ }
   }
 
@@ -476,25 +514,31 @@
     }
     return Object.values(slots).sort((p, q) => q.h / q.d - p.h / p.d);
   }
+  const size = (m) => (m < 1000 ? `${+m.toPrecision(2)} m` : `${+(m / 1000).toPrecision(2)} km`), force = (w) => (w >= 1e9 ? `${Math.round(w / 1e9).toLocaleString('en')} million megatons` : w >= 1e6 ? `${(+(w / 1000).toPrecision(2)).toLocaleString('en')} megatons` : w >= 1000 ? `${+(w / 1000).toPrecision(2)} megatons` : w < 1 ? `${+(w * 1000).toPrecision(2)} tons` : `${+w.toPrecision(2)} kilotons`);
   const NAMES = ['no burns', '1st-degree burns', '2nd-degree burns', '3rd-degree burns'];
   function ui(st, cam, tn) {
     document.body.dataset.level = st.level;
     let head = st.head, sub = st.sub;
-    if (V.t < 0) { head = `Detonation in ${(-V.t).toFixed(V.t > -10 ? 3 : 0)} s.`; sub = 'Point the phone at it. Or do not.'; }
+    if (V.fut) { const w = `the ${Future.LIST[V.fut.type].part}`; head = head.replace(/the (bomb|meteor)/, w); sub = sub.replace(/the (bomb|meteor)/, w); }
+    if (V.t <= 0 && V.moon) { const m = Future.moon(V.t < 0 ? 1 + V.t / 60 : 0); if (V.t < 0) { head = m.head; sub = m.sub; document.body.dataset.level = m.d < 18470 ? 3 : m.d < 60000 ? 2 : m.d < 330000 ? 1 : 0; } }
+    else if (V.t === 0 && V.fut) { sub = { torpedo: 'Set the load and press Fire.', anti: 'Keep the bottle cold. Or press Let go.', rod: 'Pick a rod and press Drop.', slug: 'Pick a mass and a speed.' }[V.fut.type]; }
+    else if (V.t < 0 && V.fut) { head = V.fut.wait; sub = V.fut.sub; }
+    else if (V.t < 0 && V.rock) { sub = `${V.rock.burst ? 'It bursts' : 'It hits'} in ${(-V.t).toFixed(-V.t < 10 ? 1 : 0)} s. ${size(V.rock.L)} of ${Rock.KIND[S.rock.kind].name.toLowerCase()} at ${Math.round(V.rock.v * 3600).toLocaleString('en')} km/h.`; }
+    else if (V.t < 0) { head = `Detonation in ${(-V.t).toFixed(V.t > -10 ? 3 : 0)} s.`; sub = 'Point the phone at it. Or do not.'; }
     set('head', head); set('sub', sub);
     set('nHeat', `${num(st.heat)} cal`); set('nHeat2', V.t > 0 && st.suns > 1 ? `per cm², ${num(st.suns)} suns now` : `per cm², ${NAMES[st.burn]}`);
     set('nBlast', st.hit ? `${num(st.psi)} psi` : R.arrive - V.t < 3600 && V.t > 0 ? `in ${Status.time(st.left)}` : '0 psi');
     set('nBlast2', st.hit ? `${num(R.wind)} km/h wind` : `${num(R.psi)} psi on the way`);
-    set('nRad', st.dose >= 0.1 ? `${num(st.dose)} Gy` : st.dose < 1e-5 ? '0 mGy' : `${num(st.dose * 1000)} mGy`);
-    set('nRad2', st.xrays >= 1 ? `${num(st.xrays)} X-rays` : st.falloutIn > 0 && V.t > 0 ? `fallout in ${Status.time(st.falloutIn)}` : 'nothing yet');
+    if (V.rock) { set('nRad', V.rock.quake > 0 ? V.rock.quake.toFixed(1) : 'none'); set('nRad2', V.rock.quake > 0 ? 'magnitude' : 'it never lands'); } else { set('nRad', st.dose >= 0.1 ? `${num(st.dose)} Gy` : st.dose < 1e-5 ? '0 mGy' : `${num(st.dose * 1000)} mGy`);
+    set('nRad2', st.xrays >= 1 ? `${num(st.xrays)} X-rays` : st.falloutIn > 0 && V.t > 0 ? `fallout in ${Status.time(st.falloutIn)}` : 'nothing yet'); } set('radName', V.rock ? 'Earthquake' : 'Radiation');
     if (document.activeElement !== $('tIn')) $('tIn').value = clock(V.t);
     if (!V.scrubbing) $('scrub').value = V.t <= 0 ? 0 : Math.round(xAt(V.t) * 4000);
-    set('play', V.playing ? 'Pause' : V.t === 0 ? 'Detonate' : V.t >= 14 * 86400 ? 'Again' : 'Play');
+    set('play', V.playing ? 'Pause' : V.t === 0 ? (V.fut ? { torpedo: 'Fire', anti: 'Let go', rod: 'Drop', slug: 'Fire', moon: 'Let it fall' }[V.fut.type] : V.rock ? 'Let it fall' : 'Detonate') : V.t >= 14 * 86400 ? 'Again' : 'Play');
     const lk = $('lock'); lk.hidden = !(V.bg === 'camera' && V.sensor); if (!lk.hidden) { set('lock', locked() ? 'Locked' : 'Lock'); lk.setAttribute('aria-pressed', locked()); }
     if (!locked() && V.later) { const l = V.later; V.later = null; l.forEach((fn) => fn()); }
     if (V.t === 0 && V.lockBy === false) V.lockBy = null;
     const off = norm(R.az - lookAz()), half = Math.atan(tn[0]) / D;
-    set('bearing', `${S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${front() ? `${km(R.d)} behind you` : `${km(R.d)} ${compass(R.az)}`}${!front() && V.sensor && V.bg === 'camera' ? (V.north ? `\nYou face ${compass(lookAz())} ${Math.round(lookAz())}°` : '\nNo compass. Fix direction') : ''}`);
+    set('bearing', `${V.fut ? V.fut.label : V.rock ? size(V.rock.L) + ' ' + (S.rock.kind === 'ice' ? 'comet' : 'meteor') : S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${V.moon ? 'overhead' : front() ? `${km(R.d)} behind you` : `${km(R.d)} ${compass(R.az)}`}${!front() && V.sensor && V.bg === 'camera' ? (V.north ? `\nYou face ${compass(lookAz())} ${Math.round(lookAz())}°` : '\nNo compass. Fix direction') : ''}`);
     if (!$('sheet').hidden && V.page === 'map') cone(tn);
     if (V.bg === 'camera' && V.sensor && F.dev > 14 && !F.lock && F.n > 200 && !V.warned) { V.warned = true; toast('The compass is unsteady. Move the phone in a figure 8, away from metal and magnets, or use Map > Fix direction.', 9000); }
     const tr = $('turn'); tr.hidden = Math.abs(off) < half * 0.95;
@@ -530,7 +574,7 @@
   const toast = (m, ms = 5000) => { const e = $('toast'); e.textContent = m; e.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => (e.hidden = true), ms); };
   $('play').onclick = () => {
     if (V.playing) V.playing = false;
-    else { if (V.t === 0 || V.t >= 14 * 86400) { V.t = -(front() ? Math.max(S.count, 5000) : S.count) / 1000; if (V.t === 0) V.t = 1e-4; wasHit = false; if (front()) { behindMe(); $('toast').hidden = true; } else if (!V.sensor && Math.abs(norm(R.az - lookAz())) > 30) lookAtBomb(); } V.playing = true; try { audio ??= new AudioContext(); audio.resume(); } catch { /* none */ } }
+    else { if (V.t === 0 || V.t >= 14 * 86400) { V.t = -Math.max((front() ? Math.max(S.count, 5000) : S.count) / 1000, V.fly ? V.fly.fall : 0); if (V.t === 0) V.t = 1e-4; wasHit = false; if (front()) { behindMe(); $('toast').hidden = true; } else if (!V.sensor && Math.abs(norm(R.az - lookAz())) > 30) lookAtBomb(); } V.playing = true; try { audio ??= new AudioContext(); audio.resume(); } catch { /* none */ } }
     V.uiDirty = true;
   };
   const scrub = $('scrub');
@@ -562,6 +606,20 @@
   bind('yield', (v) => { const w = Math.pow(10, Y0 + (v / 1000) * (Y1 - Y0)); S.W = +w.toPrecision(2); });
   bind('selfD', (v) => { S.selfD = Math.round(500 * Math.pow(80, v / 1000) / 100) * 100; }); bind('hob', (v) => (S.hob = v)); bind('eye', (v) => (S.eye = v)); bind('vis', (v) => (S.vis = v)); bind('wind', (v) => (S.wind = v)); bind('from', (v) => (S.from = v));
   bind('fov', (v) => (S.fov = v)); bind('lag', (v) => (S.lag = v)); bind('yaw', (v) => { if (!(V.sensor && V.bg === 'camera')) V.az += v - S.yaw; S.yaw = v; F.lock = true; hist.length = 0; aim(); }); bind('pit', (v) => { if (!(V.sensor && V.bg === 'camera')) V.el += v - S.pit; S.pit = v; });
+  const ROCKS = [['Shooting star, 1 m', 1, 25, 40, 'stone'], ['Chelyabinsk 2013', 19, 19, 18, 'stone'], ['Tunguska 1908', 60, 15, 35, 'stone'], ['Arizona crater', 50, 13, 80, 'iron'], ['City killer, 90 m', 90, 17, 45, 'stone'], ['Size of Apophis', 340, 13, 45, 'stone'], ['Comet, 1 km', 1000, 50, 45, 'ice'], ['Dinosaur killer', 12000, 20, 60, 'stone']];
+  for (const [n, L, v, el, kind] of ROCKS) { const b = document.createElement('button'); b.type = 'button'; b.textContent = n; b.onclick = () => { Object.assign(S.rock, { L, v, el, kind }); rewind(); }; $('rocks').append(b); }
+  for (const [k, w] of Object.entries(Future.LIST)) { const b = document.createElement('button'); b.type = 'button'; b.textContent = w.name; b.dataset.fut = k; b.onclick = () => { S.fut.type = k; rewind(); }; $('futs').append(b); }
+  const log = (a, b) => ({ to: (v) => +(a * Math.pow(b / a, v / 1000)).toPrecision(2), from: (x) => Math.log(x / a) / Math.log(b / a) * 1000 }), FUT = {
+    load: { ...log(1, 1500), out: (x) => Future.mass(x / 1000) }, tH: { out: (x) => (x ? `${x} m` : 'on the ground') }, gram: { ...log(0.001, 10000), out: (x) => Future.mass(x / 1000) }, aH: { out: (x) => (x ? `${x} m` : 'on the ground') },
+    rods: { out: (x) => `${x}` }, rodL: { out: (x) => `${x} m` }, rodV: { out: (x) => `${x} km/s` }, kg: { ...log(0.001, 1000), out: (x) => Future.mass(x) }, c: { ...log(0.1, 99), out: (x) => `${x}% of light speed` }, sEl: { out: (x) => `${x}°` } };
+  for (const [k, o] of Object.entries(FUT)) $('f_' + k).oninput = (e) => { S.fut[k] = o.to ? o.to(+e.target.value) : +e.target.value; solve(); sync('f_' + k); };
+  document.querySelectorAll('[data-near]').forEach((b) => (b.onclick = () => { const d = +b.dataset.near; if (front()) S.selfD = Math.max(d, 200); else S.gz = move(S.me, lookAz(), d); ground(); rewind(); toast(front() ? `${km(S.selfD)} behind you.` : `${km(d)} away, in the direction you are facing.`, 3000); }));
+  function rewind() { V.t = 0; V.playing = false; V.uiDirty = true; solve(); sync(); }
+  bind('rL', (v) => { S.rock.L = +Math.pow(15000, v / 1000).toPrecision(2); }); bind('rV', (v) => (S.rock.v = v)); bind('rFrom', (v) => (S.rock.from = v)); bind('rEl', (v) => (S.rock.el = v));
+  document.querySelectorAll('[data-mat]').forEach((b) => (b.onclick = () => { S.rock.kind = b.dataset.mat; rewind(); }));
+  document.querySelectorAll('[data-kind]').forEach((b) => (b.onclick = () => { if (b.dataset.kind === S.kind) return; if (S.kind === 'nuke') S.nuke = { W: S.W, hob: S.hob }; S.kind = b.dataset.kind; if (S.kind === 'nuke') Object.assign(S, S.nuke || { W: 300, hob: 800 }); rewind(); }));
+  $('rHead').onclick = () => { S.rock.from = Math.round(((R.az + 180) % 360) / 5) * 5 % 360; rewind(); toast('It comes from behind you, passes over your head and goes down in front of you.'); };
+  $('rMe').onclick = () => { S.gz = { ...S.me }; ground(); rewind(); toast('Bold.'); };
   $('classic').onclick = () => { S.hob = Math.round((62 * Math.pow(S.W, 0.4)) / 20) * 20; solve(); sync(); };
   document.querySelectorAll('[data-eye]').forEach((b) => (b.onclick = () => { S.eyeMode = b.dataset.eye; save(); sync(); }));
   $('count').onchange = (e) => { S.count = clamp(+e.target.value || 0, 0, 600000); save(); };
@@ -571,7 +629,8 @@
   document.querySelectorAll('[data-roto]').forEach((b) => (b.onclick = () => { S.roto = +b.dataset.roto; save(); sync(); }));
   document.querySelectorAll('[data-bg]').forEach((b) => (b.onclick = () => (b.dataset.bg === 'camera' ? startCamera(false) : b.dataset.bg === 'selfie' ? startCamera(true) : b.dataset.bg === 'photo' ? $('photo').click() : setBg('demo'))));
 
-  const EFFECTS = () => {
+  const EFFECTS = () => effects0().filter((e) => e && !(V.rock && /radiation/.test(e[0]))).concat(V.rock?.crater ? [['Crater', '#7a4a21', V.rock.crater / 2]] : []);
+  const effects0 = () => {
     const sl = (d) => Math.hypot(d, S.hob), lim = P.burnLimits(S.W);
     return [['Fireball', '#ff5a1f', Math.sqrt(Math.max(0, P.fireballMax(S.W, S.hob) ** 2 - S.hob ** 2))],
       ['Everything flattened, 20 psi', '#0b0b0b', P.reach((d) => P.overpressure(S.W, d, S.hob), 20)], ['Most buildings collapse, 5 psi', '#6b625a', P.reach((d) => P.overpressure(S.W, d, S.hob), 5)],
@@ -581,12 +640,20 @@
   function sync(skip) {
     const val = { selfD: Math.round(Math.log(S.selfD / 500) / Math.log(80) * 1000), yield: Math.round(((Math.log10(S.W) - Y0) / (Y1 - Y0)) * 1000), hob: S.hob, eye: S.eye, vis: S.vis, wind: S.wind, from: S.from, fov: S.fov, lag: S.lag, yaw: S.yaw, pit: S.pit, count: S.count };
     for (const k in val) if (k !== skip) $(k).value = val[k];
-    $('labels').checked = S.labels; $('snd').checked = S.snd;
+    $('labels').checked = S.labels; $('full').checked = S.full; $('mic').checked = S.mic; $('words').checked = S.words; layout(); $('snd').checked = S.snd;
     set('yieldOut', yieldText(S.W)); set('selfDOut', km(S.selfD)); set('hobOut', S.hob ? `${S.hob} m` : 'on the ground');
+    document.querySelectorAll('[data-for]').forEach((e) => (e.hidden = e.dataset.for !== S.kind)); document.querySelectorAll('[data-kind]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.kind === S.kind)); document.querySelectorAll('[data-mat]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.mat === S.rock.kind));
+    const k = V.fut ? null : V.rock;
+    if (V.fut) { document.querySelectorAll('[data-part]').forEach((e) => (e.hidden = e.dataset.part !== V.fut.type)); document.querySelectorAll('[data-fut]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.fut === V.fut.type)); $('nearBox').hidden = V.moon; set('futNote', V.fut.note);
+      for (const [n, o] of Object.entries(FUT)) { if (skip !== 'f_' + n) $('f_' + n).value = o.from ? o.from(S.fut[n]) : S.fut[n]; set('o_' + n, o.out(S.fut[n])); } }
+    document.querySelector('[data-tab=bomb]').textContent = V.fut ? 'Sci-fi' : k ? 'Meteor' : 'Bomb'; set('setGz', k ? 'Tap places the hit' : 'Tap places the bomb'); if (!$('sheet').hidden && V.page === 'bomb') set('sheetTitle', V.fut ? 'Science fiction' : k ? 'The meteor' : 'The bomb');
+    if (k) { const q = S.rock; for (const [id, x] of [['rL', Math.log(q.L) / Math.log(15000) * 1000], ['rV', q.v], ['rFrom', q.from], ['rEl', q.el]]) if (id !== skip) $(id).value = x;
+      set('rLOut', size(q.L)); set('rVOut', `${q.v} km/s`); set('rFromOut', `${q.from}° ${compass(q.from)}`); set('rElOut', `${q.el}°${q.el > 80 ? ', straight down' : q.el < 15 ? ', grazing' : ''}`); $('rHead').hidden = $('rMe').hidden = false; $('rMe').hidden = front();
+      set('rockNote', `${force(k.E0 / 4.184e12)}, about ${(+(k.E0 / 4.184e12 / 15).toPrecision(2)).toLocaleString('en')} Hiroshimas. ${k.burst ? `It breaks up ${size(k.zStar)} up and bursts ${size(k.hob)} above the ground. No crater.` : `${k.broke ? 'It breaks up on the way but still hits' : 'It stays in one piece and hits'} at ${+(k.vEnd / 1000).toPrecision(2)} km/s.${k.crater ? ` Crater ${size(k.crater)} wide, earthquake of magnitude ${k.quake.toFixed(1)}.` : ''}`} Rough estimate.`); }
     set('hobNote', P.isGround(S.W, S.hob) ? 'The fireball touches the ground. It sucks up soil, which makes a thick stem and comes down as radioactive fallout.'
       : P.cloud(S.W, 60, S.hob).joins ? 'The fireball stays clear of the ground, so there is almost no local fallout. The dust stem rises late and then joins the cloud.'
       : 'This burst is so high that the dust never reaches the cloud. You get a floating cloud with a thin ribbon of dust under it. For the classic mushroom, lower it.');
-    $('classic').hidden = P.cloud(S.W, 60, S.hob).joins;
+    $('classic').hidden = !!V.rock || !!V.fut || P.cloud(S.W, 60, S.hob).joins;
     document.querySelectorAll('[data-eye]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.eye === S.eyeMode));
     set('eyeOut', `${S.eye} m`); set('visOut', `${S.vis} km`); set('windOut', `${S.wind} km/h`); set('fromOut', `${S.from}° ${compass(S.from)}`);
     set('fovOut', `${S.fov}°`); set('lagOut', `${S.lag} ms`); set('yawOut', `${S.yaw.toFixed(1)}°`); set('pitOut', `${S.pit.toFixed(1)}°`);
@@ -606,13 +673,14 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 15', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 17', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
       `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
       ...(Seg.state === 'off' ? [] : [`Selfie: ${Seg.state}, ${Math.round(Seg.ms)} ms${Seg.err ? `, ${Seg.err}` : ''}`]),
       `Holding on to the picture: ${V.held ? `${Eye.on ? 'yes' : 'searching'}, match ${Math.round(Eye.score * 100)}%, ${Eye.keys.length} places, ${Eye.ms.toFixed(1)} ms, started over ${Eye.resets} times` : 'off (starts with the explosion)'}`,
+      `Recording: ${Film.able() ? `possible, ${['video/mp4', 'video/webm'].filter((t) => MediaRecorder.isTypeSupported(t)).join(' and ')}${Film.type ? `, last one ${Film.type}, microphone ${Film.mic}` : ''}` : 'not possible'}${Film.err ? `, ${Film.err}` : ''}`,
       `Shadows: ${Sha.state}${Sha.view ? `, ${Math.round(Sha.ms)} ms` : ''}${Sha.err ? `, ${Sha.err}` : ''}`,
       `Burning: ${burnErr ? `failed: ${burnErr.slice(0, 200)}` : burn ? `ok, ${$('burn').width} px` : 'missing'}`,
       `Errors: ${V.errs.slice(-3).join(' | ') || 'none'}`];
@@ -626,7 +694,7 @@
   /* ---------- camera, photo, sensors ---------- */
   function setBg(bg) {
     if (bg !== 'camera' && video.srcObject) { video.srcObject.getTracks().forEach((t) => t.stop()); video.srcObject = null; }
-    skyReset(); V.bg = bg; V.dirty = true; $('selfDist').hidden = !front(); document.querySelectorAll('[data-tab=map],[data-tab=blds]').forEach((b) => (b.hidden = front())); set('camBtn', bg === 'camera' ? 'Stop' : 'Start camera'); set('selfBtn', front() ? 'Flip' : 'Selfie'); if (bg !== 'camera') { V.self = false; stage.classList.remove('mirror'); }
+    skyReset(); V.bg = bg; V.dirty = true; $('selfDist').hidden = !front(); document.querySelectorAll('[data-tab=map],[data-tab=blds]').forEach((b) => (b.hidden = front())); set('camBtn', bg === 'camera' ? 'Stop' : 'Camera'); set('selfBtn', front() ? 'Flip' : 'Selfie'); if (bg !== 'camera') { V.self = false; stage.classList.remove('mirror'); } layout();
     if (bg !== 'demo' && V.sampleOn) { V.sampleOn = false; V.list = []; } if (bg === 'demo') demoCity();
     if (bg === 'camera' && S.eye === 24) S.eye = 2; // 24 m is only the sample city's rooftop
     V.dirty = true; sync();
@@ -665,11 +733,14 @@
   }
   $('selfBtn').onclick = () => startCamera(!front());
   document.querySelectorAll('[data-print]').forEach((b) => (b.onclick = () => showPrint(b.dataset.print)));
-  $('printBack').onclick = () => { $('print').hidden = true; };
-  $('printSave').onclick = () => $('printCv').toBlob(async (blob) => {
-    const f = new File([blob], Me.which === 'poster' ? 'nuclear-eye-shadow.jpg' : 'nuclear-eye-selfie.jpg', { type: 'image/jpeg' });
-    const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000);
-  }, 'image/jpeg', 0.93);
+  $('printBack').onclick = () => { $('print').hidden = true; $('printVid').pause(); };
+  const picture = async () => Me.which === 'video' ? new File([Film.blob], `nuclear-eye.${Film.ext}`, { type: Film.blob.type }) : new File([await new Promise((ok) => $('printCv').toBlob(ok, 'image/jpeg', 0.93))], Me.which === 'poster' ? 'nuclear-eye-shadow.jpg' : 'nuclear-eye-selfie.jpg', { type: 'image/jpeg' });
+  const keep = (f) => { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
+  $('printSave').onclick = async () => { keep(await picture()); toast('Saved to your downloads.', 3000); };
+  $('printShare').hidden = !navigator.canShare;
+  $('printShare').onclick = async () => { const f = await picture(); try { if (!navigator.canShare({ files: [f] })) throw new Error('type'); await navigator.share({ files: [f] }); } catch (e) { if (e.name !== 'AbortError') { keep(f); toast('This phone cannot share it from here, so it was saved to your downloads.', 6000); } } };
+  $('rec').onclick = () => (Film.on ? filmStop() : filmStart());
+  for (const k of ['full', 'mic', 'words']) $(k).onchange = (e) => { S[k] = e.target.checked; save(); layout(); };
   $('camBtn').onclick = () => (V.bg === 'camera' ? setBg('demo') : startCamera());
   $('photo').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { V.photo = await createImageBitmap(f); setBg('photo'); lookAtBomb(); shut(); toast('Drag the picture to place the explosion. Set the lens width in View if the size looks wrong.', 8000); } catch { toast('This picture could not be opened. Try a JPEG or PNG.'); } e.target.value = ''; };
   let drag = null;
@@ -777,7 +848,7 @@
   $('loadB').onclick = () => loadBuildings(false);
 
   /* ---------- go ---------- */
-  document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; else if (V.bg === 'camera') { S.yaw = 0; north = null; hist.length = 0; fuseReset(); V.sensor = false; } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && Film.on) filmStop(); if (document.hidden) V.playing = false; else if (V.bg === 'camera') { S.yaw = 0; north = null; hist.length = 0; fuseReset(); V.sensor = false; } });
   demoCity(); solve(); lookAtBomb(); sync(); if (stage.clientWidth && stage.clientHeight) ui(Status.at(R, 0), view(), lens());
   if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
   window.NE = { locked, pictureTime, F, lookAz, Sky, Sha, Me, Seg, Eye, view, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing

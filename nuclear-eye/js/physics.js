@@ -8,6 +8,9 @@
   const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   const lerp = (a, b, k) => a + (b - a) * k;
 
+  let clean = 0; // antimatter and slugs: no fission products. The number scales the prompt radiation
+  let rock = null; // set while a meteor and not a bomb is falling: see rock.js
+
   // Log-log interpolation in a [[x, y], ...] table, extrapolating at both ends
   function table(tab, x) {
     let i = 0;
@@ -67,10 +70,11 @@
   const transmit = (R, vis) => (1 + (1.9 * R) / vis) * Math.exp((-2.9 * R) / vis);
   function heatTotal(W, slant, h, visKm) {
     const R = Math.max(slant, 10) / 1000;
+    if (rock) { const air = Math.max(0.12, 1 - h / 40000), up = Math.max(1, slant - Math.max(0, h - 8000)) / 1000, over = Math.sqrt(Math.max(0, R * R * 1e6 - h * h)) / 1000, dip = over > 40 ? (over * over) / 12.74 : 0; return dip > rock.fb + h ? 0 : (rock.K * W * 4.184e12) / (2 * Math.PI * R * R * 1e6) / 41840 * transmit(Math.min(up, R, 25) * air, visKm); }
     const f = lerp(0.18, 0.35, clamp(h / (54.9 * Math.pow(W, 0.4)), 0, 1));
     return (7.96 * f * W * transmit(R, visKm)) / (R * R);
   }
-  const tMax = (W) => 0.0417 * Math.pow(W, 0.44); // second thermal peak
+  const tMax = (W) => rock ? rock.tm : 0.0417 * Math.pow(W, 0.44); // second thermal peak
   const heatFraction = (W, t) => { if (t <= 0) return 0; const x = Math.pow(t / tMax(W), 1.204); return x / (4 + x); };
   function heatRate(W, t, total) { // cal/cm2/s
     if (t <= 0) return 0;
@@ -82,6 +86,7 @@
 
   /* ---- PROMPT RADIATION: fitted to Hiroshima survivor dosimetry, with high-yield gamma boost ---- */
   function promptDose(W, slant) {
+    if (rock) return 0; if (clean) return clean * W * 30 * Math.exp(-Math.max(slant, 30) / 380) / (Math.max(slant, 30) / 1000) ** 2;
     const R = Math.max(slant, 30) / 1000;
     const boost = W > 20 ? Math.pow(W / 20, 0.46) : 1;
     return (W * (13 * boost * Math.exp(-R / 0.33) + 17 * Math.exp(-R / 0.175))) / (R * R);
@@ -93,7 +98,7 @@
     [30, 16, 0.45, 0.76, 0.56], [10, 24, 0.45, 1.4, 0.53], [3, 30, 0.45, 2.2, 0.5], [1, 40, 0.45, 3.3, 0.48]];
   function falloutContours(W, h, windKmh) {
     const lim = 54.9 * Math.pow(W, 0.4);
-    if (h >= lim) return [];
+    if (h >= lim || rock || clean) return [];
     const v = clamp(windKmh / 1.609, 3, 45);
     const F = v > 15 ? 1 + (v - 15) / 60 : 1 + (v - 15) / 30;
     const k = (1 - h / lim) * (W > 100 ? 0.5 : 1); // burst height, fission share
@@ -121,7 +126,7 @@
   }
 
   /* ---- FIREBALL AND CLOUD GEOMETRY ---- */
-  const fireballMax = (W, h) => lerp(70, 55, clamp(h / (54.9 * Math.pow(W, 0.4)), 0, 1)) * Math.pow(W, 0.4);
+  const fireballMax = (W, h) => rock ? rock.fb : lerp(70, 55, clamp(h / (54.9 * Math.pow(W, 0.4)), 0, 1)) * Math.pow(W, 0.4);
   function fireball(W, t, h) {
     if (t <= 0) return 0;
     const sedov = Math.pow((4.184e12 * W) / 1.225, 0.2) * Math.pow(t, 0.4), m = fireballMax(W, h);
@@ -132,10 +137,11 @@
   function cloud(W, t, h) {
     const tau = 160 * Math.pow(W / 1000, 0.07), fb = fireball(W, t, h);
     const k = t <= 0 ? 0 : 1 - Math.exp(-t / tau);
-    const top = table(TOP, W) + h * 0.5, rc = table(RAD, W);
+    const high = rock && h > 5000 ? clamp((h - 5000) / 12000, 0, 1) : 0; // a meteor that bursts high leaves a hot puff that rises a little, not a mushroom
+    const top = lerp(table(TOP, W) + h * 0.5, (h * 1.12 + 1200) / 0.78, high), rc = table(RAD, W) * (rock ? lerp(0.8, 0.22, high) : 1);
     const s = clamp(k * 3.2, 0, 1), morph = s * s * (3 - 2 * s);
     const R = Math.max(fb, fb + (rc - fb) * Math.pow(k, 1.25));
-    const H = lerp(fb, Math.min(R * 0.72, top * 0.24), morph);
+    const H = lerp(fb, Math.min(R * 0.72, high ? R * 0.5 : top * 0.24), morph);
     const z = h + (top * 0.78 - h) * k;
     // Dust stem: a ground burst is joined from the start, a low air burst catches up, a high one stays a short thin ribbon
     const sc = h / Math.cbrt(W), sm = (a, b) => { const x = clamp((sc - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
@@ -143,7 +149,7 @@
     const joined = h < 54.9 * Math.pow(W, 0.4) ? 1.08 : reach * (t <= 0 ? 0 : 1 - Math.exp(-t / lag));
     return { k, tau, fb, morph, R, H, z, topNow: z + H, topFinal: top, rFinal: rc,
       stemTop: z * Math.min(1, joined), joins: reach > 0.95, stemR: (R * 0.12 + fb * 0.3) * lerp(1, 0.55, sm(260, 700)),
-      stemStrength: clamp(1 - (sc - 260) / 520, 0.22, 1),
+      stemStrength: (1 - high) * clamp(1 - (sc - 260) / 520, 0.22, 1),
       cool: 60 * Math.pow(W / 1000, 0.4), fade: Math.exp(-Math.max(0, t - 1500) / 1500) };
   }
 
@@ -157,7 +163,7 @@
     return a;
   }
   const api = { clamp, lerp, overpressure, arrival, shockRadius, wind, isGround, transmit, heatTotal, tMax, heatFraction, heatRate, burnLimits,
-    promptDose, promptFraction, falloutContours, falloutAt, falloutDose, fireballMax, fireball, cloud, reach };
+    promptDose, promptFraction, falloutContours, falloutAt, falloutDose, fireballMax, fireball, cloud, reach, setRock: (m, c = 0) => { rock = m; clean = c; }, getRock: () => rock };
   root.Phys = api;
   if (typeof module !== 'undefined') module.exports = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1,6 +1,6 @@
 /* NUCLEAR EYE: what the heat and the blast do to the place in the picture.
    Redraws the camera picture with scorching, burning plants, smoke and dust. Sky stays untouched, plants are found by colour.
-   Shadows printed by the flash come from sky/shadow.js. It works on scenery. The person of a selfie is cut out and left alone. */
+   Shadows printed by the flash come from sky/shadow.js. It works on scenery. People near the camera are cut out and left alone. */
 (function (root) {
   const VS = `#version 300 es
   in vec2 a; out vec2 v; void main(){ v=a; gl_Position=vec4(a,0.,1.); }`;
@@ -37,6 +37,7 @@
   void remember(){
     vec3 d; float el=(v.y*.5+.5-.5)*TALL, az=v.x*PI; d=vec3(sin(az)*cos(el),cos(az)*cos(el),sin(el));
     float f=dot(d,Z); if(f<.1) discard; vec2 q=vec2(dot(d,X),dot(d,Y))/f/tn; if(max(abs(q.x),abs(q.y))>.95) discard;
+    vec2 who=around(q); if(who.y>.2) discard; // people walk away, so they are not remembered
     if(pass==1){ o=vec4(around(q).x,plant(q),0.,.2); return; }
     float g=dot(d,dZ); if(g<.1) discard; vec2 m=vec2(dot(d,dX),dot(d,dY))/g/dT; if(max(abs(m.x),abs(m.y))>.92) discard;
     o=vec4(texture(D,m*.5+.5).rgb,.2);
@@ -44,7 +45,7 @@
   void main(){
     if(pass>0){ remember(); return; }
     vec3 rd=dir(v), c=cam(v); vec2 w=vec2(atan(rd.x,rd.y),asin(rd.z)); // fixed to the world, not to the screen
-    float me=useMap>.5?0.:around(v).y; vec2 kn=known(v,true); float sky=kn.x*(1.-me), fg=(1.-sky)*(1.-me), pl=kn.y*fg, L=dot(c,vec3(.3,.59,.11));
+    float me=around(v).y; vec2 kn=known(v,true); float sky=kn.x*(1.-me), fg=(1.-sky)*(1.-me), pl=kn.y*fg, L=dot(c,vec3(.3,.59,.11));
     float big=n(w*vec2(.47746,.55)), mid=n(w*vec2(2.06901,2.1)+.3), fine=n(w*vec2(7.32113,7.3)+.7);
     vec3 col=c;
     // plants dry out, turn brown, then black with ash
@@ -72,7 +73,7 @@
     // flames: every plant below this point sends fire up here
     if(k1.z>.01){
       float f=0.; vec2 sway=(vec2(n(w*vec2(3.02394,3.)+vec2(0.,-time*.35)),n(w*vec2(3.02394,3.)+vec2(.5,-time*.3)))-.5);
-      for(int i=0;i<5;i++){ float u=float(i)/4.; vec2 q=v-vec2(sway.x*.10*u,u*.17+.01); if(q.y<-1.) break; vec2 aq=known(q,false); float am=useMap>.5?0.:around(q).y;
+      for(int i=0;i<5;i++){ float u=float(i)/4.; vec2 q=v-vec2(sway.x*.10*u,u*.17+.01); if(q.y<-1.) break; vec2 aq=known(q,false); float am=around(q).y;
         f=max(f,aq.y*(1.-aq.x)*(1.-am)*(1.-u*.92)); }
       float a1=n(vec2(w.x*7.00282+sway.y*.2,w.y*2.8-time*.6)), a2=n(vec2(w.x*17.02958+sway.x*.5,w.y*6.5-time*1.25)+.4), a3=n(vec2(w.x*32.94507,w.y*14.-time*2.)+.8);
       float patchy=smoothstep(.38,.62,n(w*vec2(1.27324,1.35)+vec2(.2,time*.012))+k1.z*.12);

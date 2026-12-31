@@ -96,3 +96,28 @@ td{padding:7px 0;border-top:1px solid var(--line)}td:last-child{text-align:end;f
 #stage header button{white-space:nowrap}#bearing{white-space:pre-line!important}
 #selfDist[hidden],nav button[hidden],[data-tab][hidden]{display:none}
 #stage.mirror #turn{display:none}
+[data-for][hidden]{display:none}[data-for]{display:grid;gap:12px}
+
+/* record button, and the full-screen picture with the controls on top */
+#rec{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 9px;flex:none;font-variant-numeric:tabular-nums}
+#rec i{width:24px;height:24px;border-radius:50%;background:#e0201b;border:3px solid #fff;outline:2px solid var(--ink)}
+#rec[data-on=true]{background:#e0201b;color:#fff}#rec[data-on=true] i{border-radius:4px;background:#fff;border:0;width:18px;height:18px;outline:0}
+#recTime:empty{display:none}
+@media (max-width:480px){.tc{font-size:0;gap:0}#speed{width:104px}.tc input{width:80px;font-size:15px}}
+#print video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}#stage.mirror #print video{transform:none}
+#print canvas{object-fit:contain}
+#print:has(video:not([hidden]))>div{inset:calc(14px + env(safe-area-inset-top)) 10px auto}
+body.full{display:block}
+body.full #stage{position:fixed;inset:0}
+body.full #panel{position:fixed;inset:auto 0 0;--bg:transparent;--ink:#fff;--dim:#fffffff0;--line:#ffffff70;--fill:#0b0b0b99;color:#fff;background:linear-gradient(#0000,#000000b0 45%);padding-top:44px;gap:8px;text-shadow:0 1px 8px #000,0 0 2px #000;pointer-events:none}
+body.full #panel button,body.full #panel input,body.full #panel select{pointer-events:auto}
+body.full #status{min-height:0}body.full h1{font-size:27px}body.full #sub{font-size:15px}
+body.full #nums{display:none}
+body.full .big{background:#fff;color:#0b0b0b;text-shadow:none}
+body.full .tc input,body.full #speed{background:#0b0b0b99}
+body.full #toast{inset:calc(130px + env(safe-area-inset-top)) 12px auto}
+body.selfie .tc,body.selfie #track{display:none}
+body.selfie #speed{width:auto;flex:1}
+body.full:has(#print:not([hidden])) #panel{display:none}
+@media (min-width:820px),(orientation:landscape){body.full #panel{inset:auto 0 0 auto;width:min(100%,460px)}}
+[data-part]{display:grid;gap:12px}[data-part][hidden]{display:none}#futs button[aria-pressed=true]{background:#0b0b0b;color:#fff}

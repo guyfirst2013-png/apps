@@ -11,8 +11,8 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="vendor/leaflet.css?v=15">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="vendor/leaflet.css?v=17">
+<link rel="stylesheet" href="style.css?v=17">
 </head>
 <body data-level="0">
 <main id="stage" aria-label="View of the explosion">
@@ -23,13 +23,13 @@
   <div id="tags"></div>
   <header>
     <button id="bearing" type="button" title="Open the map"></button>
-    <span><button id="selfBtn" type="button">Selfie</button><button id="camBtn" type="button">Start camera</button></span>
+    <span><button id="selfBtn" type="button">Selfie</button><button id="camBtn" type="button">Camera</button></span>
   </header>
   <button id="lock" type="button" aria-pressed="false" hidden>Lock</button>
   <button id="turn" type="button" hidden></button>
   <div id="fix" hidden><i></i><div><p id="fixText"></p><button type="button" id="fixOk">Lined up</button><button type="button" id="fixNo">Cancel</button></div></div>
   <b id="count3" hidden></b>
-  <div id="print" hidden><canvas id="printCv"></canvas><div><button type="button" data-print="poster">Shadow</button><button type="button" data-print="shot">Selfie</button><button type="button" id="printSave">Save</button><button type="button" id="printBack">Back</button></div></div>
+  <div id="print" hidden><canvas id="printCv"></canvas><video id="printVid" playsinline controls loop hidden></video><div><button type="button" data-print="poster">Shadow</button><button type="button" data-print="shot">Selfie</button><button type="button" id="printSave">Save</button><button type="button" id="printShare">Share</button><button type="button" id="printBack">Back</button></div></div>
   <p id="toast" role="status" hidden></p>
 </main>
 
@@ -41,12 +41,13 @@
   <dl id="nums">
     <div><dt>Heat</dt><dd id="nHeat"></dd><dd class="s" id="nHeat2"></dd></div>
     <div><dt>Blast</dt><dd id="nBlast"></dd><dd class="s" id="nBlast2"></dd></div>
-    <div><dt>Radiation</dt><dd id="nRad"></dd><dd class="s" id="nRad2"></dd></div>
+    <div><dt id="radName">Radiation</dt><dd id="nRad"></dd><dd class="s" id="nRad2"></dd></div>
   </dl>
   <div id="time">
     <div class="row">
       <button id="play" type="button" class="big">Detonate</button>
       <label class="tc">Time <input id="tIn" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" aria-label="Time after detonation"></label>
+      <button type="button" id="rec" aria-label="Record video"><i></i><span id="recTime"></span></button>
       <select id="speed" aria-label="Playback speed">
         <option value="0.001">1/1000</option><option value="0.01">1/100</option><option value="0.05">1/20</option><option value="0.25">1/4</option><option value="1" selected>Real time</option><option value="5">5× fast</option><option value="20">20× fast</option><option value="sweep">All in 40 s</option>
       </select>
@@ -62,13 +63,38 @@
   <div class="bar"><h2 id="sheetTitle"></h2><button type="button" id="close">Done</button></div>
 
   <div data-page="bomb">
+    <div class="seg" role="group" aria-label="What is coming"><button type="button" data-kind="nuke">Bomb</button><button type="button" data-kind="rock">Meteor</button><button type="button" data-kind="fut">Sci-fi</button></div>
+    <div data-for="rock" hidden>
+      <label class="f">Size <output id="rLOut"></output><input id="rL" type="range" min="0" max="1000"></label>
+      <label class="f">Speed <output id="rVOut"></output><input id="rV" type="range" min="11" max="72" step="1"></label>
+      <label class="f">Comes from <output id="rFromOut"></output><input id="rFrom" type="range" min="0" max="355" step="5"></label>
+      <label class="f">Angle above the horizon <output id="rElOut"></output><input id="rEl" type="range" min="5" max="90" step="1"></label>
+      <div class="seg" role="group" aria-label="Made of"><button type="button" data-mat="iron">Iron</button><button type="button" data-mat="stone">Stone</button><button type="button" data-mat="ice">Comet ice</button></div>
+      <p class="lead" id="rockNote"></p>
+      <div class="chips"><button type="button" id="rHead">Fly it over my head</button><button type="button" id="rMe">Drop it on me</button></div>
+      <div class="chips" id="rocks"></div>
+    </div>
+    <div data-for="fut" hidden>
+      <div class="chips" id="futs"></div>
+      <div data-part="torpedo"><label class="f">Antimatter on board <output id="o_load"></output><input id="f_load" type="range" min="0" max="1000" step="1"></label><label class="f">Burst height above ground <output id="o_tH"></output><input id="f_tH" type="range" min="0" max="5000" step="100"></label></div>
+      <div data-part="anti"><label class="f">Antimatter <output id="o_gram"></output><input id="f_gram" type="range" min="0" max="1000" step="1"></label><label class="f">Burst height above ground <output id="o_aH"></output><input id="f_aH" type="range" min="0" max="5000" step="100"></label></div>
+      <div data-part="rod"><label class="f">Rods <output id="o_rods"></output><input id="f_rods" type="range" min="1" max="50" step="1"></label><label class="f">Length of a rod <output id="o_rodL"></output><input id="f_rodL" type="range" min="3" max="30" step="0.1"></label><label class="f">Speed at the ground <output id="o_rodV"></output><input id="f_rodV" type="range" min="2" max="11" step="0.1"></label></div>
+      <div data-part="slug"><label class="f">Mass <output id="o_kg"></output><input id="f_kg" type="range" min="0" max="1000" step="1"></label><label class="f">Speed <output id="o_c"></output><input id="f_c" type="range" min="0" max="1000" step="1"></label><label class="f">Angle above the horizon <output id="o_sEl"></output><input id="f_sEl" type="range" min="15" max="90" step="1"></label></div>
+      <div data-part="moon"></div>
+      <p class="lead" id="futNote"></p>
+      <div id="nearBox"><p class="note">Put it in front of me:</p><div class="chips"><button type="button" data-near="300">300 m</button><button type="button" data-near="1000">1 km</button><button type="button" data-near="5000">5 km</button><button type="button" data-near="20000">20 km</button></div></div>
+    </div>
+    <div data-for="nuke">
     <p class="huge" id="yieldOut"></p>
     <input id="yield" type="range" min="0" max="1000" aria-label="Yield">
     <div class="chips" id="presets"></div>
+    </div>
     <label class="f" id="selfDist" hidden>Distance behind you <output id="selfDOut"></output><input id="selfD" type="range" min="0" max="1000"></label>
+    <div data-for="nuke">
     <label class="f">Burst height above ground <output id="hobOut"></output><input id="hob" type="range" min="0" max="5000" step="20"></label>
     <p id="hobNote" class="note"></p>
     <div class="chips"><button type="button" id="classic" hidden>Lower it for a full mushroom</button></div>
+    </div>
     <label class="f line">Countdown before detonation (ms) <input id="count" type="number" min="0" max="600000" step="1" value="0"></label>
     <table id="ranges"><caption>How far each effect reaches</caption><tbody></tbody></table>
   </div>
@@ -116,22 +142,28 @@
     <label class="f">Compass correction <output id="yawOut"></output><input id="yaw" type="range" min="-180" max="180" step="0.5"></label>
     <label class="f">Horizon correction <output id="pitOut"></output><input id="pit" type="range" min="-20" max="20" step="0.5"></label>
     <label class="check"><input id="labels" type="checkbox" checked> Show building labels in the view</label>
+    <label class="check"><input id="full" type="checkbox"> Full screen with the back camera too</label>
+    <label class="check"><input id="mic" type="checkbox" checked> Record my voice with the video</label>
+    <label class="check"><input id="words" type="checkbox" checked> Show the status line in the video</label>
     <label class="check"><input id="snd" type="checkbox" checked> Sound and shaking when the blast arrives</label>
     <p class="note">If the explosion sits left or right of where it should be, use Map > Fix direction. Dragging sideways also works, and only counts until you leave the app.</p>
     <div class="chips"><button type="button" id="check">Phone check</button><button type="button" id="checkCopy" hidden>Copy the result</button></div>
     <pre id="checkOut" hidden></pre>
   </div>
 </section>
-<script src="vendor/leaflet.js?v=15"></script>
-<script src="vendor/geomag.js?v=15"></script>
-<script src="vendor/tile.js?v=15"></script>
-<script src="js/physics.js?v=15"></script>
-<script src="js/status.js?v=15"></script>
-<script src="js/buildings.js?v=15"></script>
-<script src="js/render.js?v=15"></script>
-<script src="js/burn.js?v=15"></script>
-<script src="js/selfie.js?v=15"></script>
-<script src="js/track.js?v=15"></script>
-<script src="js/app.js?v=15"></script>
+<script src="vendor/leaflet.js?v=17"></script>
+<script src="vendor/geomag.js?v=17"></script>
+<script src="vendor/tile.js?v=17"></script>
+<script src="js/physics.js?v=17"></script>
+<script src="js/rock.js?v=17"></script>
+<script src="js/future.js?v=17"></script>
+<script src="js/status.js?v=17"></script>
+<script src="js/buildings.js?v=17"></script>
+<script src="js/render.js?v=17"></script>
+<script src="js/burn.js?v=17"></script>
+<script src="js/selfie.js?v=17"></script>
+<script src="js/track.js?v=17"></script>
+<script src="js/film.js?v=17"></script>
+<script src="js/app.js?v=17"></script>
 </body>
 </html>
