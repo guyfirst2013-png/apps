@@ -16,7 +16,7 @@ On a computer, double-click index.html to run the sample city or load a photo.
 - js/buildings.js: building types, damage limits, OpenStreetMap loading
 - js/render.js: the 3D cloud (WebGL2 shader)
 - js/burn.js: scorching, fire, smoke and dust on the camera picture (WebGL2 shader)
-- sky/shadow.js, sky/depth.onnx: distances in the picture (MiDaS v2.1 small, MIT) and the shadows the flash prints
+- sky/shadow.js, sky/depth.onnx: distances in the picture (Depth Anything V2 Small, Apache 2.0), the sky at night and the shadows the flash prints
 - js/selfie.js, person/: selfie mode, cutout (MediaPipe, Apache 2.0) and the shadow print on the wall
 - js/track.js: holds the effects on the real camera picture from detonation on. At night it steers by lamps, like stars
 - js/rock.js: meteors (Collins, Melosh & Marcus 2005)

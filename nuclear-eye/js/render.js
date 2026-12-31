@@ -73,7 +73,7 @@
       const int S=60; float ds=(t1-t0)/float(S);
       float j=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453);
       float t=t0+ds*j, sg=11./cap.x; 
-      vec3 amb=mix(vec3(.035,.045,.075),vec3(.50,.56,.66),day.x);
+      vec3 amb=mix(vec3(.12,.115,.13),vec3(.50,.56,.66),day.x);
       vec3 key=mix(vec3(1.,.95,.86),vec3(1.,.55,.28),day.y)*day.x*1.15;
       for(int i=0;i<S;i++){
         vec3 p=cam+rd*t; float d=dens(p,true);
@@ -85,7 +85,7 @@
           float inCap=smoothstep(.2,.6,p.z/max(cap.z,.001));
           vec3 alb=mix(vec3(.55,.45,.36),vec3(.97,.94,.91),inCap);
           float loc=mix(hgt,clamp((p.z-cap.z)/cap.y*.5+.5,0.,1.),inCap);
-          vec3 c=alb*(amb*(.42+.75*loc)+key*sh*1.45);
+          vec3 c=alb*(amb*(.42+.75*loc)+key*sh*1.45+vec3(.30,.17,.08)*(1.-day.x)*(1.-loc)*.8); // at night the burning city lights it from below
           float core=clamp(1.-length(vec3(p.xy,p.z-cap.z)/vec3(cap.x,cap.x,cap.y)),0.,1.);
           // a cooling crust with hotter gas showing through the cracks
           float crk=n3(p/cap.x*1.05+vec3(0.,0.,-st.z*.4)+seed), cool=clamp(1.5-st.y*1.1,0.,1.);

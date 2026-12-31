@@ -1,8 +1,9 @@
 /* NUCLEAR EYE: how far everything in the picture is, and from that the shadows that the flash prints on walls and ground.
-   Runs on the phone itself, nothing is sent anywhere. Model: MiDaS v2.1 small (Intel ISL, MIT), weights stored in 8 bits. */
+   Runs on the phone itself, nothing is sent anywhere. Model: Depth Anything V2 Small (Apache 2.0), weights stored in 8 bits.
+   It also finds the sky, which is infinitely far: by day and, unlike the small sky model, at night. */
 importScripts('ort.wasm.min.js');
 ort.env.wasm.wasmPaths = new URL('./', self.location.href).href; ort.env.wasm.numThreads = 1; ort.env.wasm.proxy = false;
-const S = 256, n = S * S; let session, cv;
+const S = 224, n = S * S; let session, cv;
 const ready = ort.InferenceSession.create(new URL('depth.onnx', self.location.href).href, { executionProviders: ['wasm'], graphOptimizationLevel: 'all' })
   .then((s) => { session = s; postMessage({ ready: true }); }).catch((e) => postMessage({ error: String(e && e.message || e) }));
 const st = (a, b, x) => { x = Math.max(0, Math.min(1, (x - a) / (b - a))); // also falls when a > b
@@ -52,7 +53,8 @@ onmessage = async ({ data }) => {
     const p = c.getImageData(0, 0, S, S).data, x = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { x[i] = (p[i * 4] / 255 - 0.485) / 0.229; x[n + i] = (p[i * 4 + 1] / 255 - 0.456) / 0.224; x[2 * n + i] = (p[i * 4 + 2] / 255 - 0.406) / 0.225; }
     const y = (await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', x, [1, 3, S, S]) }))[session.outputNames[0]].data;
+    const hi = Float32Array.from(y).sort()[n * 0.97 | 0] || 1, sky = new Uint8Array(n); for (let i = 0; i < n; i++) sky[i] = 255 * st(0.03, 0.008, y[i] / hi);
     const map = shadows(y, data.t, data.light), ms = performance.now() - t0;
-    postMessage({ map, S, ms, id: data.id }, [map.buffer]);
+    postMessage({ map, sky, S, ms, id: data.id }, [map.buffer, sky.buffer]);
   } catch (e) { postMessage({ error: String(e && e.message || e), id: data.id }); }
 };

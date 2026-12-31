@@ -81,6 +81,7 @@
         if (F.still && (F.n < 40 || !(F.lock || locked()))) { F.n++; F.off += d * Math.max(0.003, 1 / Math.min(F.n, 300)); }
         return; // the relative signal draws
       }
+      if (F.rel && (locked() || now - F.relAt < 3000)) return; // the smooth signal is only late. The raw compass can be tens of degrees off, so it must not step in
       point(v, true); return;
     }
     F.still = !F.rel || dot(F.rel.z, v.z) > 0.99998; F.rel = v; F.relAt = now;
@@ -270,7 +271,7 @@
   function nightWatch(cam, now) {
     if (V.bg !== 'camera' || !video.videoWidth) { Night.dark = false; Night.n = 0; Night.view = null; return; }
     if (now - Night.seen > 900) { Night.seen = now; const c = (Night.eye ??= Selfie.make(24, 24)), g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(video, 0, 0, 24, 24); const d = g.getImageData(0, 0, 24, 24).data, l = []; for (let i = 0; i < d.length; i += 4) l.push(Math.max(d[i], d[i + 1], d[i + 2])); l.sort((a, b) => a - b); Night.med = l[l.length >> 1];
-      const was = Night.dark; Night.dark = Night.med < (was ? 62 : 48); if (was !== Night.dark) calmLens(); }
+      const was = Night.dark; Night.dark = Night.med < (was ? 62 : 48); if (Night.late !== lateNow()) { Night.late = lateNow(); calmLens(); } }
     if (!Night.dark || front() || !V.sensor) { Night.n = 0; Night.view = null; return; }
     if (now - Night.at < 80 || (V.speed || 0) > 14) return; Night.at = now;
     const w = video.videoWidth, h = video.videoHeight, f = Math.max(w, h) / 2 / Math.tan((S.fov / 2) * D), v = { rot: V.rot || 0, x: cam.x, y: cam.y, z: cam.z, t: [w / 2 / f, h / 2 / f] }, g = Night.tmp.getContext('2d');
@@ -279,12 +280,11 @@
     if (Night.n) layOver(g, Night.cv, Night.view, v, 1 - 1 / Math.min(Night.n + 1, 9));
     [Night.cv, Night.tmp] = [Night.tmp, Night.cv]; Night.view = v; Night.n++;
   }
-  /* Lamps make the lens hunt for focus, and every hunt changes the size of the picture. At night it stays on far away, a little darker. */
+  /* Lamps make the lens hunt for focus, and every hunt changes the size of the picture. At night it stays on far away. */
   async function calmLens() {
     try {
-      const tr = video.srcObject?.getVideoTracks()[0], c = tr?.getCapabilities?.(); if (!c || V.self) return; const a = {}, dark = Night.dark;
+      const tr = video.srcObject?.getVideoTracks()[0], c = tr?.getCapabilities?.(); if (!c || V.self) return; const a = {}, dark = lateNow();
       if (c.focusMode?.includes('manual') && c.focusDistance) Object.assign(a, dark ? { focusMode: 'manual', focusDistance: c.focusDistance.max } : { focusMode: c.focusMode.includes('continuous') ? 'continuous' : c.focusMode[0] });
-      if (c.exposureCompensation) a.exposureCompensation = dark ? Math.max(c.exposureCompensation.min, -1) : 0;
       if (Object.keys(a).length) { await tr.applyConstraints({ advanced: [a] }); Night.lens = Object.entries(a).map((e) => e.join(' ')).join(', '); }
     } catch (e) { Night.lens = String(e.name || e); }
   }
@@ -300,18 +300,25 @@
         Sky.busy = false;
         if (d.error) { Sky.err = d.error; Sky.fails = (Sky.fails || 0) + 1; if (!Sky.view || Sky.fails > 3) Sky.state = 'failed'; return; }
         if (d.id !== Sky.id || !Sky.sent) return; // the picture changed meanwhile
-        const im = new ImageData(d.S, d.S); for (let i = 0; i < d.mask.length; i++) { im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = d.mask[i]; im.data[i * 4 + 3] = 255; }
-        const c = Sky.spare && Sky.spare.width === d.S ? Sky.spare : Selfie.make(d.S, d.S), g = c.getContext('2d', { willReadFrequently: true }); g.putImageData(im, 0, 0);
-        const near = Sky.view && Sky.epoch === Eye.resets && (V.bg === 'photo' ? 0 : dot(turnZ(Sky.view, (V.rot || 0) - Sky.view.rot).z, Sky.sent.z)); // the last answers count too, turned to fit
-        if (near > 0.95) layOver(g, Sky.cv, Sky.view, Sky.sent, Night.dark ? 0.72 : 0.45);
-        Sky.spare = Sky.cv; Sky.cv = c; Sky.epoch = Eye.resets; Sky.view = Sky.sent; Sky.ms = d.ms; Sky.fails = 0; Sky.stamp = (Sky.stamp || 0) + 1;
+        putSky(d, Sky.sent);
       };
     } catch (e) { Sky.state = 'failed'; Sky.err = String(e); }
+  }
+  const lateNow = () => sun.el < -3 || Night.dark; // evening and night: the sky comes from the distance model
+  function putSky(d, sent) {
+    { {
+        const im = new ImageData(d.S, d.S); for (let i = 0; i < d.mask.length; i++) { im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = d.mask[i]; im.data[i * 4 + 3] = 255; }
+        const c = Sky.spare && Sky.spare.width === d.S ? Sky.spare : Selfie.make(d.S, d.S), g = c.getContext('2d', { willReadFrequently: true }); g.putImageData(im, 0, 0);
+        const near = Sky.view && Sky.epoch === Eye.resets && (V.bg === 'photo' ? 0 : dot(turnZ(Sky.view, (V.rot || 0) - Sky.view.rot).z, sent.z)); // the last answers count too, turned to fit
+        if (near > 0.95) layOver(g, Sky.cv, Sky.view, sent, d.far ? 0.3 : 0.45);
+        Sky.spare = Sky.cv; Sky.cv = c; Sky.epoch = Eye.resets; Sky.view = { ...sent, n: 9 }; Sky.from = d.far ? 'distance' : 'sky model'; Sky.ms = d.ms; Sky.fails = 0; Sky.stamp = (Sky.stamp || 0) + 1;
+    } }
   }
   // looked this way often enough: the memory holds it, and the phone can rest
   const settled = (cam, W) => { if (W.epoch !== Eye.at + '|' + Eye.resets) { W.epoch = Eye.at + '|' + Eye.resets; W.seen = []; } const c = W.seen.find((k) => dot(k.z, cam.z) > 0.997); if (c) return c.n++ > 7; W.seen.push({ z: cam.z, n: 0 }); return false; };
   const skyReset = () => { shaReset(); Sky.view = Sky.sent = null; Sky.id++; Sky.busy = false; Sky.photoDone = false; };
   function skyFeed(cam, now) {
+    if (lateNow() && Sha.state !== 'failed') return; // night: see shaFeed
     if (Sky.state !== 'ready' || Sky.busy || now - (Sky.last || 0) < Math.max(V.held && settled(cam, Sky) ? 900 : 150, Sky.ms * 0.4)) return;
     const src = V.bg === 'camera' ? video : V.photo, w = src?.videoWidth || src?.width, h = src?.videoHeight || src?.height;
     if (!w || (V.bg === 'photo' && Sky.photoDone)) return;
@@ -328,7 +335,7 @@
     if (Sha.state !== 'off') return;
     Sha.state = 'loading';
     try {
-      Sha.w = new Worker('sky/shadow.js?v=12');
+      Sha.w = new Worker('sky/shadow.js?v=19');
       Sha.w.onerror = (e) => { Sha.state = 'failed'; Sha.err = e.message || 'worker'; };
       Sha.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sha.state = 'ready'; return; }
@@ -340,6 +347,7 @@
         const old = keep ? g.getImageData(0, 0, d.S, d.S).data : null, m = d.map;
         if (old) for (let i = 0; i < m.length; i++) m[i] = m[i] * 0.35 + old[i] * 0.65; // a still phone gets a calm shadow
         g.putImageData(new ImageData(m, d.S, d.S), 0, 0); Sha.view = Sha.sent; Sha.ms = d.ms; Sha.fails = 0; Sha.stamp++;
+        if (lateNow() && S.roto > 0) putSky({ mask: d.sky, S: d.S, ms: d.ms, far: true }, Sha.sent);
       };
     } catch (e) { Sha.state = 'failed'; Sha.err = String(e); }
   }
@@ -456,16 +464,16 @@
     const sp = $('speed').value; V.anim = (V.anim || 0) + (V.playing ? dt * Math.min(1, sp === 'sweep' ? 1 : +sp) : 0);
     if (burn && burn.lost()) { burn = null; burnErr = 'graphics were reset'; }
     let shadow = null;
-    if (burn && S.world && V.bg !== 'demo' && (V.bg !== 'camera' || video.videoWidth)) {
-      if (Sky.state !== 'loading' || t > 0) shaStart(); // after the roto, so that the two do not fight over the line
-      if (t > -3 && (t !== 0 || V.bg === 'photo')) shaFeed(flip(cam), now);
+    if ((burn && S.world || need && lateNow()) && V.bg !== 'demo' && (V.bg !== 'camera' || video.videoWidth)) {
+      if (Sky.state !== 'loading' || t > 0 || lateNow()) shaStart(); // after the roto, so that the two do not fight over the line
+      if (lateNow() || t > -3 && (t !== 0 || V.bg === 'photo')) shaFeed(flip(cam), now);
       if (Sha.view) { const live2 = V.sensor && V.bg === 'camera', q = live2 ? turnZ(Sha.view, (V.rot || 0) - Sha.view.rot) : flip(cam); shadow = { x: q.x, y: q.y, z: q.z, t: lens(true), cv: Sha.cv, stamp: Sha.stamp }; }
     }
     const bs = burn && S.world && Burn.strength(P, R, t, S.world === 2), bc = $('burn');
     if (bs && (V.bg !== 'camera' || video.videoWidth)) {
       const f = lens(true), camera = V.bg === 'camera';
       V.burnW = clamp((V.burnW || 900) * (V.dtAvg > 0.05 ? 0.985 : V.dtAvg < 0.03 ? 1.005 : 1), 420, 1080); // lighter picture on weaker phones
-      burn.draw({ src: camera ? video : scene, uvk: camera ? [(front() ? -1 : 1) * tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, night: V.held && Night.dark && Night.view ? Night : null, map: !!V.held, steady: Eye.on && (V.speed || 0) < 20 && (!Night.dark || Night.n > 6 && (Sky.view?.n || 0) > 6), skyStamp: Sky.view && (mask === Sky.cv || mask === Me.cv) ? Sky.stamp || 0 : 0, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
+      burn.draw({ src: camera ? video : scene, uvk: camera ? [(front() ? -1 : 1) * tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, night: V.held && Night.dark && Night.view ? Night : null, map: !!V.held, steady: Eye.on && (V.speed || 0) < 20 && (!Night.dark || Night.n > 6), skyStamp: Sky.view && (mask === Sky.cv || mask === Me.cv) ? Sky.stamp || 0 : 0, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
       if (bc.hidden) bc.hidden = false;
     } else if (!bc.hidden) bc.hidden = true;
     if (gpu) {
@@ -569,7 +577,7 @@
     const off = norm(R.az - lookAz()), half = Math.atan(tn[0]) / D;
     set('bearing', `${V.fut ? V.fut.label : V.rock ? size(V.rock.L) + ' ' + (S.rock.kind === 'ice' ? 'comet' : 'meteor') : S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${V.moon ? 'overhead' : front() ? `${km(R.d)} behind you` : `${km(R.d)} ${compass(R.az)}`}${!front() && V.sensor && V.bg === 'camera' ? (V.north ? `\nYou face ${compass(lookAz())} ${Math.round(lookAz())}°` : '\nNo compass. Fix direction') : ''}`);
     if (!$('sheet').hidden && V.page === 'map') cone(tn);
-    if (V.bg === 'camera' && V.sensor && F.dev > 14 && !F.lock && F.n > 200 && !V.warned) { V.warned = true; toast('The compass is unsteady. Move the phone in a figure 8, away from metal and magnets, or use Map > Fix direction.', 9000); }
+    if (V.bg === 'camera' && V.sensor && F.dev > 14 && !locked() && !F.lock && F.n > 200 && !V.warned) { V.warned = true; toast('The compass is unsteady. Move the phone in a figure 8, away from metal and magnets, or use Map > Fix direction.', 9000); }
     const tr = $('turn'); tr.hidden = Math.abs(off) < half * 0.95;
     if (!tr.hidden) { set('turn', off < 0 ? `◀ Turn ${Math.round(-off)}° left` : `Turn ${Math.round(off)}° right ▶`); tr.style.cssText = off < 0 ? 'left:10px' : 'right:10px'; }
     const vis = inFrame(cam, tn), tags = $('tags'), list = S.labels ? vis.slice(0, 40) : [], w = stage.clientWidth, h = stage.clientHeight, pr = project(cam, tn, w, h);
@@ -702,13 +710,13 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 18', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 19', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
       `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
       ...(Seg.state === 'off' ? [] : [`Selfie: ${Seg.state}, ${Math.round(Seg.ms)} ms${Seg.err ? `, ${Seg.err}` : ''}`]),
-      `Night: ${Night.dark ? `yes, ${Night.n} pictures laid over each other` : 'no'}, brightness ${Night.med ?? '?'}, lens ${Night.lens || 'left alone'}`,
+      `Night: ${lateNow() ? 'yes' : 'no'}${Night.dark ? `, dark, ${Night.n} pictures laid over each other` : ''}, brightness ${Night.med ?? '?'}, sky from the ${Sky.from || 'nothing yet'}, lens ${Night.lens || 'left alone'}`,
       `Holding on to the picture: ${V.held ? `${Eye.on ? 'yes' : 'searching'}, match ${Math.round(Eye.score * 100)}%, ${Eye.keys.length} places, ${Eye.ms.toFixed(1)} ms, started over ${Eye.resets} times` : 'off (starts with the explosion)'}`,
       `Recording: ${Film.able() ? `possible, ${['video/mp4', 'video/webm'].filter((t) => MediaRecorder.isTypeSupported(t)).join(' and ')}${Film.type ? `, last one ${Film.type}, microphone ${Film.mic}` : ''}` : 'not possible'}${Film.err ? `, ${Film.err}` : ''}`,
       `Shadows: ${Sha.state}${Sha.view ? `, ${Math.round(Sha.ms)} ms` : ''}${Sha.err ? `, ${Sha.err}` : ''}`,
