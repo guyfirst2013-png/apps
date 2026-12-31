@@ -157,6 +157,7 @@
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     for (const [k, val] of [['MIN_FILTER', 'LINEAR'], ['MAG_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE']]) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[val]);
     gl.uniform1i(u('N'), 0); gl.uniform1i(u('M'), 1);
+    gl.viewport(0, 0, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); // make the phone prepare the shader now, not at detonation
     let scale = 0.5, slow = 0, fast = 0;
     return {
       draw(p, dt) { // p: numbers prepared by app.js

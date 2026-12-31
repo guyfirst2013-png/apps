@@ -287,15 +287,15 @@
     try { drawFrame(now); } catch (e) { const m = String(e); if (V.errs[V.errs.length - 1] !== m) { V.errs.push(m); console.error(e); } }
   }
   function drawFrame(now) {
-    const dt = Math.min(0.25, (now - last) / 1000); last = now;
+    const real = (now - last) / 1000, dt = Math.min(0.25, real); last = now; // real: true time passed, however slow the phone draws
     V.dtAvg = V.dtAvg ? V.dtAvg * 0.95 + dt * 0.05 : dt;
     if (V.dirty) solve();
     if (now - sunAt > 20000) { sun = sunPos(); sunAt = now; }
     if (V.playing) {
       const v = $('speed').value;
-      if (V.t <= 0) V.t = V.t + dt >= 0 ? 1e-4 : V.t + dt; // the countdown always runs in real time
+      if (V.t <= 0) V.t = V.t + real >= 0 ? 1e-4 : V.t + real; // the countdown always runs in real time
       else if (v === 'sweep') V.t = tAt(Math.min(1, xAt(V.t) + dt / 40));
-      else V.t += dt * +v;
+      else V.t += real * +v;
       if (V.t >= 14 * 86400) { V.t = 14 * 86400; V.playing = false; }
       V.uiDirty = true;
     }
@@ -309,7 +309,8 @@
     const pulse = live ? Math.exp(-Math.pow(t / (0.0025 * Math.sqrt(S.W)), 2)) * clamp(R.total * 6 / S.W * 8, 0.12, 1) : 0;
     // In real time you see what an eye sees: a white-out that fades as the eye adapts. Slowed down, paused or scrubbing: filmed through a dark filter.
     const slow = !V.playing || +$('speed').value < 1 || $('speed').value === 'sweep', want = S.eyeMode === 'auto' ? +slow : +(S.eyeMode === 'film');
-    V.film = V.film === undefined ? want : V.film + (want - V.film) * Math.min(1, dt * 5);
+    // real time starts with bare eyes at once, no fade out of the filter
+    V.film = V.film === undefined || !want || t <= 0 ? want : V.film + (want - V.film) * Math.min(1, dt * 5);
     const raw = clamp(Math.max(Math.log2(1 + rate / 2) / 7.5, pulse), 0, 1), flash = raw * P.lerp(1 / (1 + (t / 3) ** 2), 1, V.film);
     if (V.bg === 'demo') drawDemo(cam, tn, t, flash * (1 - V.film)); else if (V.bg === 'photo') drawPhoto(); else if (scene.width) scene.width = 0;
     const need = S.roto > 0; let mv = { x: cam.x, y: cam.y, z: cam.z, t: tn }, mask = maskC;
@@ -490,7 +491,7 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 9', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 10', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,

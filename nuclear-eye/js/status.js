@@ -92,6 +92,8 @@
     if (hit && s.psi >= s.pl.hurt) return say(2, s.place === 'window' ? 'You are full of glass.' : 'Bruised, cut and deaf, but alive.', `You took ${s.psi.toFixed(1)} psi.`);
     if (dose > 1) return say(2, 'You feel sick, and it is not nerves.', `${dose.toFixed(1)} Gy, mild radiation sickness.`);
     if (m.falloutIn !== null && m.falloutIn > 0 && s.fo.rate > 0.01) return say(1, 'You are fine, but the ash is coming your way.', `Fallout in ${time(m.falloutIn)}. Get indoors before it lands.`);
+    if (hit && s.place === 'open' && s.psi > 0.5) return t - s.arrive < 600 ? say(2, 'You survived the bomb. Now survive the falling glass.', `${s.psi.toFixed(1)} psi just broke the windows above you. Get away from the walls and cover your head.`)
+      : say(1, 'You are fine, if the falling glass missed you.', `The blast passed you with ${s.psi.toFixed(1)} psi.`);
     if (dose > 0.1) return say(1, 'You just surpassed your X-ray lifetime limit.', `That was about ${count(m.xrays)} chest X-rays in one go.`);
     if (burn === 1) return say(1, 'You have the worst sunburn of your life.', 'First-degree burns. You will peel, and you will live.');
     if (!hit && s.psi > 0.05) return say(1, 'You are fine. Enjoy the silence.', `You can see it, but the sound needs ${time(left)} to get here.`);
