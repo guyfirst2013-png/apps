@@ -25,3 +25,6 @@ If one stops working, only that part of the app is lost.
 ## Accuracy
 Estimates for flat open ground, after Glasstone & Dolan, "The Effects of Nuclear Weapons" (1977).
 Not for emergency planning. Building damage is a guess from type, floors, year and distance.
+
+## After every change
+Raise the ?v= number in index.html, so phones load the new files instead of saved old ones.
