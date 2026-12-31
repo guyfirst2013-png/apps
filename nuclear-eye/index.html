@@ -11,8 +11,8 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="vendor/leaflet.css?v=7">
-<link rel="stylesheet" href="style.css?v=7">
+<link rel="stylesheet" href="vendor/leaflet.css?v=8">
+<link rel="stylesheet" href="style.css?v=8">
 </head>
 <body data-level="0">
 <main id="stage" aria-label="View of the explosion">
@@ -25,6 +25,7 @@
     <button id="camBtn" type="button">Start camera</button>
   </header>
   <button id="turn" type="button" hidden></button>
+  <div id="fix" hidden><i></i><div><p id="fixText"></p><button type="button" id="fixOk">Lined up</button><button type="button" id="fixNo">Cancel</button></div></div>
   <p id="toast" role="status" hidden></p>
 </main>
 
@@ -73,6 +74,9 @@
     <p id="mapNote" class="note"></p>
     <div id="map"></div>
     <div class="chips"><button type="button" id="gps">Use my GPS position</button><button type="button" id="ahead">Put the bomb where I am looking</button></div>
+    <p class="lead">Direction wrong?</p>
+    <p class="note">With the camera on, the yellow wedge shows where the app thinks you are looking. If it is off, fix it with something you can see.</p>
+    <div class="chips"><button type="button" id="fixMark">Fix direction with a landmark</button><button type="button" id="fixSun">Fix direction with the sun</button></div>
   </div>
 
   <div data-page="me">
@@ -104,18 +108,18 @@
     <label class="f">Horizon correction <output id="pitOut"></output><input id="pit" type="range" min="-20" max="20" step="0.5"></label>
     <label class="check"><input id="labels" type="checkbox" checked> Show building labels in the view</label>
     <label class="check"><input id="snd" type="checkbox" checked> Sound and shaking when the blast arrives</label>
-    <p class="note">If the explosion sits left or right of where it should be, drag sideways on the picture until it lines up with a landmark.</p>
+    <p class="note">If the explosion sits left or right of where it should be, use Map > Fix direction. Dragging sideways also works, and only counts until you leave the app.</p>
     <div class="chips"><button type="button" id="check">Phone check</button><button type="button" id="checkCopy" hidden>Copy the result</button></div>
     <pre id="checkOut" hidden></pre>
   </div>
 </section>
-<script src="vendor/leaflet.js?v=7"></script>
-<script src="vendor/geomag.js?v=7"></script>
-<script src="vendor/tile.js?v=7"></script>
-<script src="js/physics.js?v=7"></script>
-<script src="js/status.js?v=7"></script>
-<script src="js/buildings.js?v=7"></script>
-<script src="js/render.js?v=7"></script>
-<script src="js/app.js?v=7"></script>
+<script src="vendor/leaflet.js?v=8"></script>
+<script src="vendor/geomag.js?v=8"></script>
+<script src="vendor/tile.js?v=8"></script>
+<script src="js/physics.js?v=8"></script>
+<script src="js/status.js?v=8"></script>
+<script src="js/buildings.js?v=8"></script>
+<script src="js/render.js?v=8"></script>
+<script src="js/app.js?v=8"></script>
 </body>
 </html>

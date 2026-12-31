@@ -9,6 +9,7 @@
     W: 300, hob: 800, gz: { lat: 32.09, lon: 34.664 }, me: { lat: 32.0809, lon: 34.7806 }, eye: 24, place: 'open',
     vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto',
   }, load());
+  S.yaw = 0; // a direction fix belongs to one session only
   S.roto = S.roto ? 1 : 0; // older versions also had a map mask here
   // bg: demo | camera | photo. alt: ground height above sea, when known
   const V = { t: 0, playing: false, started: false, bg: 'demo', az: 0, el: 6, basis: null, sensor: false, list: [], listFor: null, altMe: 0, altGz: 0, tap: 'gz', dirty: true, errs: [] };
@@ -44,30 +45,50 @@
     const x = [Math.cos(az * D), -Math.sin(az * D), 0];
     return { x, y: cross(x, z), z };
   }
+  /* Two signals: "absolute" knows north but is shaky near metal. "relative" is smooth but starts from a random direction.
+     The app follows the relative one and slowly learns the angle between the two. North never comes from the relative one alone. */
   let north = null, lastEvent = 0;
+  const F = {}; const fuseReset = () => Object.assign(F, { rel: null, relAt: 0, absAt: 0, off: null, n: 0, dev: 0, lock: false, raw: null, since: performance.now() }); fuseReset();
+  const turnZ = (v, deg) => { const c = Math.cos(deg * D), s = Math.sin(deg * D), r = (p) => [p[0] * c - p[1] * s, p[0] * s + p[1] * c, p[2]]; return { ...v, x: r(v.x), y: r(v.y), z: r(v.z) }; };
+  function axes(alpha, beta, gamma) { // screen right, screen up and viewing direction in east-north-up
+    const a = alpha * D, b = (beta + S.pit) * D, g = gamma * D, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
+    const dx = [ca * cg - sa * sb * sg, sa * cg + ca * sb * sg, -cb * sg], dy = [-sa * cb, ca * cb, sb], dz = [ca * sg + sa * sb * cg, sa * sg - ca * sb * cg, cb * cg];
+    const th = (screen.orientation?.angle ?? window.orientation ?? 0) * D, c = Math.cos(th), s = Math.sin(th), mix = (p, q, u, v) => p.map((k, i) => k * u + q[i] * v);
+    return { x: mix(dx, dy, c, -s), y: mix(dx, dy, s, c), z: dz.map((k) => -k) };
+  }
+  const yawFrom = (A, B) => { let c = 0, s = 0; for (const k of ['x', 'y', 'z']) { c += A[k][0] * B[k][0] + A[k][1] * B[k][1]; s += A[k][0] * B[k][1] - A[k][1] * B[k][0]; } return Math.atan2(s, c) / D; };
   function onOrient(ev) {
     if (ev.alpha == null || ev.beta == null) return;
-    if (ev.type === 'deviceorientation' && V.absolute && ev.webkitCompassHeading == null) return;
-    if (ev.type === 'deviceorientationabsolute') V.absolute = true;
-    lastEvent = performance.now(); V.sensor = true;
+    const now = performance.now(), ios = ev.webkitCompassHeading != null && ev.webkitCompassHeading >= 0;
+    const abs = ios || ev.type === 'deviceorientationabsolute' || ev.absolute === true;
     let alpha = ev.alpha;
-    if (ev.webkitCompassHeading != null && ev.webkitCompassHeading >= 0) {
-      // iPhone: alpha starts anywhere, so tie it to the compass while the phone is not upright
+    if (ios) { // iPhone: tie the random start to the compass while the phone is not upright
       const off = norm(360 - ev.webkitCompassHeading - alpha), flat = Math.abs(ev.beta) < 65 && Math.abs(ev.gamma) < 45;
-      if (north === null) north = off; else if (flat) north += norm(off - north) * 0.06;
-      alpha += north; V.compass = ev.webkitCompassAccuracy;
+      if (north === null) north = off; else if (flat && !F.lock) north += norm(off - north) * 0.06;
+      alpha += north; V.ios = true;
     }
-    alpha -= declination() + S.yaw;
-    const a = alpha * D, b = (ev.beta + S.pit) * D, g = ev.gamma * D, ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cg = Math.cos(g), sg = Math.sin(g);
-    const dx = [ca * cg - sa * sb * sg, sa * cg + ca * sb * sg, -cb * sg], dy = [-sa * cb, ca * cb, sb], dz = [ca * sg + sa * sb * cg, sa * sg - ca * sb * cg, cb * cg];
-    const th = ((screen.orientation?.angle ?? window.orientation ?? 0)) * D, c = Math.cos(th), s = Math.sin(th);
-    const mix = (p, q, u, v) => p.map((k, i) => k * u + q[i] * v);
-    const y = mix(dx, dy, s, c), z = dz.map((k) => -k);
-    if (V.basis) { // light smoothing
-      const k = 0.35, z2 = unit(mix(V.basis.z, z, 1 - k, k)), y0 = mix(V.basis.y, y, 1 - k, k), x2 = unit(cross(z2, y0));
-      V.basis = { x: x2, y: cross(x2, z2), z: z2 };
-    } else V.basis = { x: mix(dx, dy, c, -s), y, z };
+    lastEvent = now; const v = axes(alpha, ev.beta, ev.gamma);
+    if (abs) {
+      F.absAt = now; V.absolute = true;
+      if (F.rel && now - F.relAt < 100) {
+        const o = yawFrom(F.rel, v);
+        if (F.off === null) F.off = o;
+        const d = norm(o - F.off); F.n++; F.dev += (Math.abs(d) - F.dev) * 0.02;
+        if (!F.lock && F.still) F.off += d * Math.max(0.005, 1 / Math.min(F.n, 200));
+        return; // the relative signal draws
+      }
+      point(v, true); return;
+    }
+    F.still = !F.rel || dot(F.rel.z, v.z) > 0.9998; F.rel = v; F.relAt = now;
+    if (F.off !== null) point(turnZ(v, F.off), true);
+    else if (now - F.since > 2500 && !F.absAt) point(v, false); // no compass at all: the person has to set the direction
   }
+  function point(v, known) {
+    V.sensor = true; V.north = known || F.lock;
+    if (F.raw) { const k = 0.4, m = (p, q) => p.map((e, i) => e * (1 - k) + q[i] * k), z = unit(m(F.raw.z, v.z)), x = unit(cross(z, m(F.raw.y, v.y))); F.raw = { x, y: cross(x, z), z }; } else F.raw = v;
+    aim();
+  }
+  function aim() { V.rot = -((V.ios ? 0 : declination()) + S.yaw); if (F.raw) V.basis = turnZ(F.raw, V.rot); } // iPhone already gives true north
   let decl = null, declFor = '';
   function declination() { // magnetic north against true north
     const key = S.me.lat.toFixed(1) + S.me.lon.toFixed(1);
@@ -230,7 +251,7 @@
     const src = V.bg === 'camera' ? video : V.photo, w = src?.videoWidth || src?.width, h = src?.videoHeight || src?.height;
     if (!w || (V.bg === 'photo' && Sky.photoDone)) return;
     const f = Math.max(w, h) / 2 / Math.tan((S.fov / 2) * D); // the whole picture, also what the screen crops away
-    const sent = { x: cam.x, y: cam.y, z: cam.z, t: [w / 2 / f, h / 2 / f] }, id = Sky.id;
+    const sent = { rot: V.rot || 0, x: cam.x, y: cam.y, z: cam.z, t: [w / 2 / f, h / 2 / f] }, id = Sky.id;
     Sky.busy = true; Sky.last = now; Sky.photoDone = V.bg === 'photo';
     createImageBitmap(src, { resizeWidth: 256, resizeHeight: 256, resizeQuality: 'medium' }).then((b) => { Sky.sent = sent; Sky.w.postMessage({ bitmap: b, id }, [b]); }).catch(() => { Sky.busy = false; Sky.photoDone = false; });
   }
@@ -275,7 +296,7 @@
     if (need && V.bg !== 'demo') { skyStart(); skyFeed(cam, now); }
     if (need && V.bg !== 'demo' && Sky.view) {
       mask = Sky.cv; const live2 = V.sensor && V.bg === 'camera'; // without sensors the picture and the mask stay together
-      const f = lens(true); mv = live2 ? { ...Sky.view, t: f } : { x: cam.x, y: cam.y, z: cam.z, t: f };
+      const f = lens(true); mv = live2 ? { ...turnZ(Sky.view, (V.rot || 0) - Sky.view.rot), t: f } : { x: cam.x, y: cam.y, z: cam.z, t: f };
     } else if (need && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
     if (gpu) {
       const heat = live ? 1.35 * Math.exp((-1.7 * t) / c.cool) : 0, cl = Math.exp(-Math.pow(t / (c.tau * 0.25), 2) * 0.2);
@@ -336,7 +357,9 @@
     if (!V.scrubbing) $('scrub').value = V.t <= 0 ? 0 : Math.round(xAt(V.t) * 4000);
     set('play', V.playing ? 'Pause' : V.t === 0 ? 'Detonate' : V.t >= 14 * 86400 ? 'Again' : 'Play');
     const off = norm(R.az - lookAz()), half = Math.atan(tn[0]) / D;
-    set('bearing', `${S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${km(R.d)} ${compass(R.az)}`);
+    set('bearing', `${S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${km(R.d)} ${compass(R.az)}${V.sensor && V.bg === 'camera' ? (V.north ? `\nYou face ${compass(lookAz())} ${Math.round(lookAz())}°` : '\nNo compass. Fix direction') : ''}`);
+    if (!$('sheet').hidden && V.page === 'map') cone(tn);
+    if (V.bg === 'camera' && V.sensor && F.dev > 14 && !F.lock && F.n > 200 && !V.warned) { V.warned = true; toast('The compass is unsteady. Move the phone in a figure 8, away from metal and magnets, or use Map > Fix direction.', 9000); }
     const tr = $('turn'); tr.hidden = Math.abs(off) < half * 0.95;
     if (!tr.hidden) { set('turn', off < 0 ? `◀ Turn ${Math.round(-off)}° left` : `Turn ${Math.round(off)}° right ▶`); tr.style.cssText = off < 0 ? 'left:10px' : 'right:10px'; }
     const vis = inFrame(cam, tn), tags = $('tags'), list = S.labels ? vis.slice(0, 40) : [], w = stage.clientWidth, h = stage.clientHeight, pr = project(cam, tn, w, h);
@@ -400,7 +423,7 @@
   const bind = (id, fn) => ($(id).oninput = (e) => { fn(+e.target.value); solve(); sync(id); });
   bind('yield', (v) => { const w = Math.pow(10, Y0 + (v / 1000) * (Y1 - Y0)); S.W = +w.toPrecision(2); });
   bind('hob', (v) => (S.hob = v)); bind('eye', (v) => (S.eye = v)); bind('vis', (v) => (S.vis = v)); bind('wind', (v) => (S.wind = v)); bind('from', (v) => (S.from = v));
-  bind('fov', (v) => (S.fov = v)); bind('yaw', (v) => { if (!(V.sensor && V.bg === 'camera')) V.az += v - S.yaw; S.yaw = v; }); bind('pit', (v) => { if (!(V.sensor && V.bg === 'camera')) V.el += v - S.pit; S.pit = v; });
+  bind('fov', (v) => (S.fov = v)); bind('yaw', (v) => { if (!(V.sensor && V.bg === 'camera')) V.az += v - S.yaw; S.yaw = v; F.lock = true; aim(); }); bind('pit', (v) => { if (!(V.sensor && V.bg === 'camera')) V.el += v - S.pit; S.pit = v; });
   $('classic').onclick = () => { S.hob = Math.round((62 * Math.pow(S.W, 0.4)) / 20) * 20; solve(); sync(); };
   document.querySelectorAll('[data-eye]').forEach((b) => (b.onclick = () => { S.eyeMode = b.dataset.eye; save(); sync(); }));
   $('count').onchange = (e) => { S.count = clamp(+e.target.value || 0, 0, 600000); save(); };
@@ -443,9 +466,9 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 7', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 8', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
-      `Compass: ${V.sensor ? 'working' : 'no signal'}${V.absolute ? ', absolute' : ''}, permission ${V.motionState || 'not asked'}`,
+      `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
       `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
       `Errors: ${V.errs.slice(-3).join(' | ') || 'none'}`];
@@ -467,7 +490,7 @@
   async function startCamera() {
     // iPhone only allows the motion question straight from a tap, so it goes first
     let motion = Promise.resolve('granted');
-    try { if (window.DeviceOrientationEvent?.requestPermission) motion = DeviceOrientationEvent.requestPermission(); } catch (e) { motion = Promise.reject(e); }
+    try { if (window.DeviceOrientationEvent?.requestPermission) motion = DeviceOrientationEvent.requestPermission(true); } catch (e) { motion = Promise.reject(e); }
     motion = motion.catch(() => 'denied');
     if (window.claude?.use) try { const pm = await Promise.race([claude.use('permissions'), new Promise((r) => setTimeout(r, 3000, null))]); await pm?.request(['camera', 'motion']); } catch { /* the calls below report it */ }
     try {
@@ -479,7 +502,7 @@
         if (e.name === 'NotAllowedError' || e.name === 'NotFoundError') throw e;
         s = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
       }
-      video.srcObject = s; await video.play().catch(() => {}); north = null; V.basis = null; setBg('camera'); shut();
+      video.srcObject = s; await video.play().catch(() => {}); north = null; V.basis = null; V.sensor = false; V.warned = false; S.yaw = 0; fuseReset(); setBg('camera'); shut();
     } catch (e) {
       V.camErr = `${e.name}: ${e.message}`;
       toast(window.claude?.use ? 'The camera is not available here. Open this page in Safari or Chrome on your phone and allow the camera, or load a photo in View.'
@@ -491,8 +514,8 @@
     }
     addEventListener('deviceorientationabsolute', onOrient); addEventListener('deviceorientation', onOrient);
     const m = await motion; V.motionState = m; lastEvent = 0;
-    setTimeout(() => toast(lastEvent ? 'Drag sideways to line the compass up with a landmark.' : m === 'granted' ? 'No motion sensor here. Drag to aim the explosion.' : 'Motion access was refused. Drag to aim the explosion.', 6000), 1500);
-    if (!V.placed && V.net !== false) locate(true);
+    setTimeout(() => toast(lastEvent ? (V.north ? 'Top left shows where the app thinks you are facing. If it is wrong, use Map > Fix direction.' : 'This phone gives no compass. Use Map > Fix direction to set it.') : m === 'granted' ? 'No motion sensor here. Drag to aim the explosion.' : 'Motion access was refused. Drag to aim the explosion.', 6000), 1500);
+    if (!V.manual) locate(true); // unless the person placed themselves by hand
   }
   $('camBtn').onclick = () => (V.bg === 'camera' ? setBg('demo') : startCamera());
   $('photo').onchange = async (e) => { const f = e.target.files[0]; if (!f) return; try { V.photo = await createImageBitmap(f); setBg('photo'); lookAtBomb(); shut(); toast('Drag the picture to place the explosion. Set the lens width in View if the size looks wrong.', 8000); } catch { toast('This picture could not be opened. Try a JPEG or PNG.'); } e.target.value = ''; };
@@ -500,7 +523,7 @@
   stage.onpointerdown = (e) => { if (e.target.closest('button')) return; drag = [e.clientX, e.clientY]; stage.setPointerCapture(e.pointerId); };
   stage.onpointermove = (e) => {
     if (!drag) return; const k = (2 * Math.atan(lens()[0])) / D / stage.clientWidth, dx = (e.clientX - drag[0]) * k, dy = (e.clientY - drag[1]) * k; drag = [e.clientX, e.clientY];
-    if (V.sensor && V.bg === 'camera') { S.yaw = clamp(S.yaw - dx, -180, 180); } else { V.follow = false; V.az = (V.az - dx + 360) % 360; V.el = clamp(V.el + dy, -40, 70); } V.uiDirty = true;
+    if (V.sensor && V.bg === 'camera') { S.yaw = norm(S.yaw - dx); F.lock = true; aim(); } else { V.follow = false; V.az = (V.az - dx + 360) % 360; V.el = clamp(V.el + dy, -40, 70); } V.uiDirty = true;
   };
   stage.onpointerup = stage.onpointercancel = () => { if (drag) { drag = null; save(); } };
 
@@ -514,7 +537,7 @@
     let ok = false; tiles.on('tileload', () => { ok = true; });
     tiles.on('tileerror', () => { if (ok || V.noTiles) return; V.noTiles = true; set('mapNote', 'Map pictures are blocked on this page, so you see a plain chart. Paste coordinates or a full Google Maps link to set an exact place.'); for (const [n, a, b] of TOWNS) L.marker([a, b], { interactive: false, icon: L.divIcon({ className: 'town', html: n, iconSize: null }) }).addTo(map); });
     layers = L.layerGroup().addTo(map);
-    map.on('click', (e) => { S[V.tap] = { lat: e.latlng.lat, lon: ((e.latlng.lng + 540) % 360) - 180 }; if (V.tap === 'me') moved(); else ground(); solve(); sync(); });
+    map.on('click', (e) => { if (V.tap === 'mark') { markPicked(e.latlng); return; } if (V.tap === 'me') V.manual = true; S[V.tap] = { lat: e.latlng.lat, lon: ((e.latlng.lng + 540) % 360) - 180 }; if (V.tap === 'me') moved(); else ground(); solve(); sync(); });
     drawMap();
   }
   function drawMap() {
@@ -525,7 +548,7 @@
       const pts = []; for (let i = 0; i < 48; i++) { const a = (i / 48) * 2 * Math.PI, x = f.len / 2 * (1 + Math.cos(a)), y = (f.wid / 2) * Math.sin(a); const p = move(move(S.gz, S.from + 180, x), S.from + 270, y); pts.push([p.lat, p.lon]); }
       L.polygon(pts, { color: '#1f9d55', weight: 1, fillOpacity: 0.1, interactive: false }).addTo(layers);
     }
-    const pin = (k, t) => L.marker([S[k].lat, S[k].lon], { draggable: true, icon: L.divIcon({ className: '', html: `<div class="pin ${k}" style="width:34px;height:34px">${t}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).on('dragend', (e) => { const p = e.target.getLatLng(); S[k] = { lat: p.lat, lon: p.lng }; if (k === 'me') moved(); else ground(); solve(); sync(); }).addTo(layers);
+    const pin = (k, t) => L.marker([S[k].lat, S[k].lon], { draggable: true, icon: L.divIcon({ className: '', html: `<div class="pin ${k}" style="width:34px;height:34px">${t}</div>`, iconSize: [34, 34], iconAnchor: [17, 17] }) }).on('dragend', (e) => { const p = e.target.getLatLng(); S[k] = { lat: p.lat, lon: p.lng }; if (k === 'me') V.manual = true, moved(); else ground(); solve(); sync(); }).addTo(layers);
     pin('gz', 'B'); pin('me', 'Me');
   }
   const fit = () => map.fitBounds(L.latLngBounds([[S.gz.lat, S.gz.lon], [S.me.lat, S.me.lon]]).pad(0.6), { maxZoom: 14, animate: false });
@@ -543,13 +566,35 @@
       const town = TOWNS.find((t) => t[0].toLowerCase() === s.toLowerCase()); if (town) p = { lat: town[1], lon: town[2] };
       else try { const r = await (await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(s)}`)).json(); if (!r.length) { set('mapNote', `No place found for "${s}".`); return; } p = { lat: +r[0].lat, lon: +r[0].lon }; } catch { set('mapNote', 'Address search is not available on this page. Paste coordinates or a full Google Maps link.'); return; }
     }
+    if (V.tap === 'mark') { markPicked({ lat: p.lat, lng: p.lon }); return; }
+    if (V.tap === 'me') V.manual = true;
     S[V.tap] = p; if (V.tap === 'me') moved(); else ground(); solve(); sync(); fit(); set('mapNote', V.tap === 'gz' ? 'Bomb placed.' : 'Your position is set.');
   };
   function locate(quiet) {
     if (!navigator.geolocation) { if (!quiet) set('mapNote', 'GPS is not available here. Place yourself on the map.'); return; }
-    navigator.geolocation.getCurrentPosition((g) => { S.me = { lat: g.coords.latitude, lon: g.coords.longitude }; V.placed = true; moved(); solve(); sync(); if (map) fit(); toast(`GPS found you, accurate to ${Math.round(g.coords.accuracy)} m.`); },
+    navigator.geolocation.getCurrentPosition((g) => { S.me = { lat: g.coords.latitude, lon: g.coords.longitude }; V.placed = true; V.manual = false; moved(); solve(); sync(); if (map) fit(); toast(`GPS found you, accurate to ${Math.round(g.coords.accuracy)} m.`); },
       () => { const m = 'GPS is not available here. Place yourself on the map, or paste your coordinates.'; set('mapNote', m); if (quiet) toast(m, 7000); }, { enableHighAccuracy: true, timeout: 12000 });
   }
+  /* ---------- fixing the direction: point at something whose place is known ---------- */
+  let fixAz = null;
+  const needCam = () => { if (V.bg === 'camera' && V.sensor) return true; set('mapNote', 'Start the camera first, then fix the direction.'); return false; };
+  $('fixMark').onclick = () => { if (!needCam()) return; V.tap = 'mark'; $('setGz').setAttribute('aria-pressed', false); $('setMe').setAttribute('aria-pressed', false); set('mapNote', 'Tap something on the map that you can see from here: a tower, a junction, the end of the street. Farther is better.'); };
+  $('fixSun').onclick = () => { if (!needCam()) return; sun = sunPos(); if (sun.el < 3) { set('mapNote', 'The sun is down. Use a landmark.'); return; } startFix((Math.atan2(sun.dir[0], sun.dir[1]) / D + 360) % 360, 'Put the cross on the sun, left to right. Look at the screen, not at the sun.'); };
+  function markPicked(p) {
+    const [e, n] = offset(S.me, { lat: p.lat, lon: p.lng }), d = Math.hypot(e, n); if (d < 60) { set('mapNote', 'That is too close to you for a good fix. Pick something farther away.'); return; }
+    tap('gz'); startFix((Math.atan2(e, n) / D + 360) % 360, `Put the cross on the place you tapped, ${km(d)} away.`);
+  }
+  function startFix(az, text) { fixAz = az; shut(); set('fixText', text); $('fix').hidden = false; }
+  $('fixOk').onclick = () => { S.yaw = norm(S.yaw + norm(fixAz - lookAz())); F.lock = true; V.north = true; aim(); $('fix').hidden = true; V.uiDirty = true; sync(); toast('Direction fixed. It holds until you leave the app.'); };
+  $('fixNo').onclick = () => { $('fix').hidden = true; };
+  let coneL;
+  function cone(tn) { // on the map: what the camera sees now
+    if (!map) return; const on = V.bg === 'camera' && V.sensor; if (!on) { coneL?.remove(); coneL = null; return; }
+    const az = lookAz(), h = Math.atan(tn[0]) / D, far = clamp(R.d * 0.6, 300, 8000), pts = [[S.me.lat, S.me.lon]];
+    for (let i = -4; i <= 4; i++) { const p = move(S.me, az + (h * i) / 4, far); pts.push([p.lat, p.lon]); }
+    if (coneL) coneL.setLatLngs(pts); else coneL = L.polygon(pts, { color: '#0b0b0b', weight: 2, fillColor: '#ffd400', fillOpacity: 0.45, interactive: false }).addTo(map);
+  }
+
   $('gps').onclick = () => locate(false);
   $('ahead').onclick = () => { S.gz = move(S.me, lookAz(), clamp(R.d, 500, 60000)); ground(); solve(); sync(); fit(); };
 
@@ -578,9 +623,9 @@
   $('loadB').onclick = () => loadBuildings(false);
 
   /* ---------- go ---------- */
-  document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; else if (V.bg === 'camera') { S.yaw = 0; north = null; fuseReset(); V.sensor = false; } });
   demoCity(); solve(); lookAtBomb(); sync(); if (stage.clientWidth && stage.clientHeight) ui(Status.at(R, 0), view(), lens());
   if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
-  window.NE = { Sky, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
+  window.NE = { F, lookAz, Sky, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
   requestAnimationFrame(frame);
 }
