@@ -25,7 +25,9 @@
   function clean() { mic?.getTracks().forEach((t) => t.stop()); mic = null; try { F.still?.stop(); } catch { /* was not running */ } F.out = null; }
   F.stop = () => (stopWait ??= new Promise((ok) => {
     if (!F.on) { ok(null); return; } F.on = false;
-    const end = () => { clean(); F.ext = /mp4/.test(F.type) ? 'mp4' : 'webm'; F.blob = parts.length ? new Blob(parts, { type: F.type.split(';')[0] }) : null; ok(F.blob); };
+    const ran = (performance.now() - F.at) / 1000, end = async () => { clean(); F.ext = /mp4/.test(F.type) ? 'mp4' : 'webm'; F.blob = parts.length ? new Blob(parts, { type: F.type.split(';')[0] }) : null; F.info = `${ran.toFixed(1)} s, ${parts.length} parts`;
+      if (F.blob && F.ext === 'mp4') try { const r = await root.Mp4.whole(F.blob); F.blob = r.blob; F.info += r.secs ? `, file ${r.secs.toFixed(1)} s` : ', file left as it was'; } catch (e) { F.info += `, not rebuilt: ${e.message || e}`; }
+      ok(F.blob); };
     rec.onstop = end; try { rec.stop(); } catch { end(); }
   }).finally(() => { stopWait = null; }));
   /* layers: pictures over each other, in screen order. text: status line. */
