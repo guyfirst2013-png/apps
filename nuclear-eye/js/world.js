@@ -26,7 +26,10 @@
   async function profile(gz, me, dist) {
     const n = 160, z = clamp(Math.floor(Math.log2((156543 * Math.cos(me.lat * D)) / Math.max(dist / 500, 40))), 3, 11), at = [];
     for (let i = 0; i <= n; i++) at.push({ lat: gz.lat + ((me.lat - gz.lat) * i) / n, lon: gz.lon + ((me.lon - gz.lon) * i) / n });
-    const e = await Promise.all(at.map((p) => height(p, z))); return at.map((p, i) => { const w = wet(p, e[i]); return { d: (dist * i) / n, e: w ? w.level : e[i], w }; });
+    const e = await Promise.all(at.map(async (p) => { const h = await height(p, z); if (z < 10 || h > 0.5) return h; const deep = await height(p, 9); return deep < -0.5 ? deep : h; })); // the detailed maps show the sea near a coast as flat zero, level 9 has the real depth
+    const L = at.map((p, i) => { const w = wet(p, e[i]); return { d: (dist * i) / n, e: w ? w.level : e[i], w }; });
+    for (let i = 1; i < n - 1; i++) if (!L[i].w && L[i].e < 3 && L[i - 1].w && (L[i + 1].w || L[i + 2].w)) L[i] = { ...L[i - 1], d: L[i].d }; // stray dots in open water
+    return L;
   }
   /* o: {W, hob, eye, rock, fb}. line: see profile. Returns what the ground changes. */
   function solve(line, o) {
