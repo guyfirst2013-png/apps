@@ -7,7 +7,7 @@
   const xAt = (t) => { if (t <= TL[0][1]) return 0; let i = 0; while (i < TL.length - 2 && t > TL[i + 1][1]) i++; const [a, p] = TL[i], [b, q] = TL[i + 1]; return Math.min(1, a + ((b - a) * Math.log(t / p)) / Math.log(q / p)); };
   const S = Object.assign({
     W: 300, hob: 800, gz: { lat: 32.09, lon: 34.664 }, me: { lat: 32.0809, lon: 34.7806 }, eye: 24, place: 'open',
-    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto',
+    vis: 20, wind: 40, from: 270, fov: 67, yaw: 0, pit: 0, roto: 1, labels: true, snd: true, count: 0, eyeMode: 'auto', lag: 40,
   }, load());
   S.yaw = 0; // a direction fix belongs to one session only
   S.roto = S.roto ? 1 : 0; // older versions also had a map mask here
@@ -73,29 +73,48 @@
       if (F.rel && now - F.relAt < 100) {
         const o = yawFrom(F.rel, v);
         if (F.off === null) F.off = o;
-        const d = norm(o - F.off); F.n++; F.dev += (Math.abs(d) - F.dev) * 0.02;
-        if (!F.lock && F.still) F.off += d * Math.max(0.005, 1 / Math.min(F.n, 200));
+        const d = norm(o - F.off); F.dev += (Math.abs(d) - F.dev) * 0.02;
+        if (F.still && (F.n < 40 || !(F.lock || locked()))) { F.n++; F.off += d * Math.max(0.003, 1 / Math.min(F.n, 300)); }
         return; // the relative signal draws
       }
       point(v, true); return;
     }
-    F.still = !F.rel || dot(F.rel.z, v.z) > 0.9998; F.rel = v; F.relAt = now;
+    F.still = !F.rel || dot(F.rel.z, v.z) > 0.99998; F.rel = v; F.relAt = now;
     if (F.off !== null) point(turnZ(v, F.off), true);
     else if (now - F.since > 2500 && !F.absAt) point(v, false); // no compass at all: the person has to set the direction
   }
   function point(v, known) {
     V.sensor = true; V.north = known || F.lock;
-    if (F.raw) { const k = 0.4, m = (p, q) => p.map((e, i) => e * (1 - k) + q[i] * k), z = unit(m(F.raw.z, v.z)), x = unit(cross(z, m(F.raw.y, v.y))); F.raw = { x, y: cross(x, z), z }; } else F.raw = v;
+    if (F.raw) { const k = F.off !== null ? 0.75 : locked() ? 0.15 : 0.35, m = (p, q) => p.map((e, i) => e * (1 - k) + q[i] * k), z = unit(m(F.raw.z, v.z)), x = unit(cross(z, m(F.raw.y, v.y))); F.raw = { x, y: cross(x, z), z }; } else F.raw = v;
     aim();
   }
-  function aim() { V.rot = -((V.ios ? 0 : declination()) + S.yaw); if (F.raw) V.basis = turnZ(F.raw, V.rot); } // iPhone already gives true north
+  /* The camera picture reaches the screen later than the motion signal. The explosion is drawn with the direction the phone
+     had when the visible picture was taken, otherwise it swims against the background while you move. */
+  const hist = [];
+  function remember() { const now = performance.now(); hist.push({ t: now, b: V.basis }); while (hist.length > 60) hist.shift();
+    const o = hist.find((h) => h.t > now - 120); V.speed = o && now > o.t ? (Math.acos(clamp(dot(o.b.z, V.basis.z), -1, 1)) / D) / ((now - o.t) / 1000) : 0; }
+  function basisAt(t) {
+    if (!hist.length) return V.basis; let i = hist.length - 1; while (i > 0 && hist[i].t > t) i--;
+    const p = hist[i], q = hist[i + 1]; if (!q || p.t > t) return p.b;
+    const k = clamp((t - p.t) / (q.t - p.t), 0, 1), m = (u, v) => u.map((e, j) => e + (v[j] - e) * k), z = unit(m(p.b.z, q.b.z)), x = unit(cross(z, m(p.b.y, q.b.y)));
+    return { x, y: cross(x, z), z };
+  }
+  function pictureClock() { // when was the picture on screen taken?
+    if (!video.requestVideoFrameCallback || pictureClock.on) return; pictureClock.on = true;
+    const tick = (now, m) => { const c = m.captureTime ?? m.expectedDisplayTime - 50; V.shot = clamp(now - c, 0, 250) < 250 ? c : now - 90; V.shotAt = performance.now(); video.requestVideoFrameCallback(tick); };
+    video.requestVideoFrameCallback(tick);
+  }
+  const pictureTime = () => { const now = performance.now(); return (V.shotAt && now - V.shotAt < 200 ? V.shot : now - 90) - S.lag; };
+  /* Position lock: from detonation on, nothing recalibrates. The phone's own motion sensor carries the direction alone. */
+  const locked = () => (V.lockBy ?? V.t !== 0);
+  function aim() { V.rot = -((V.ios ? 0 : declination()) + S.yaw); if (F.raw) { V.basis = turnZ(F.raw, V.rot); remember(); } } // iPhone already gives true north
   let decl = null, declFor = '';
   function declination() { // magnetic north against true north
     const key = S.me.lat.toFixed(1) + S.me.lon.toFixed(1);
     if (key !== declFor) { declFor = key; try { decl = geomagnetism.model(new Date(), { allowOutOfBoundsModel: true }).point([S.me.lat, S.me.lon]).decl; } catch { decl = 0; } }
     return decl;
   }
-  const view = () => (V.sensor && V.bg === 'camera' && V.basis ? V.basis : fromAngles(V.az, V.el));
+  const view = () => (V.sensor && V.bg === 'camera' && V.basis ? basisAt(pictureTime()) : fromAngles(V.az, V.el));
   const lookAz = () => { const z = view().z; return (Math.atan2(z[0], z[1]) / D + 360) % 360; };
   function lens(full) { // tangent of half the visible angle, allowing for the picture being cropped to the screen
     const bw = stage.clientWidth, bh = stage.clientHeight, src = V.bg === 'camera' ? video : V.bg === 'photo' ? V.photo : null;
@@ -250,6 +269,7 @@
     if (Sky.state !== 'ready' || Sky.busy || now - (Sky.last || 0) < Math.max(150, Sky.ms * 0.4)) return;
     const src = V.bg === 'camera' ? video : V.photo, w = src?.videoWidth || src?.width, h = src?.videoHeight || src?.height;
     if (!w || (V.bg === 'photo' && Sky.photoDone)) return;
+    if (V.bg === 'camera' && V.sensor && V.speed > 25 && Sky.view && now - Sky.last < 1500) return; // smeared picture: keep turning the last good mask
     const f = Math.max(w, h) / 2 / Math.tan((S.fov / 2) * D); // the whole picture, also what the screen crops away
     const sent = { rot: V.rot || 0, x: cam.x, y: cam.y, z: cam.z, t: [w / 2 / f, h / 2 / f] }, id = Sky.id;
     Sky.busy = true; Sky.last = now; Sky.photoDone = V.bg === 'photo';
@@ -356,6 +376,9 @@
     if (document.activeElement !== $('tIn')) $('tIn').value = clock(V.t);
     if (!V.scrubbing) $('scrub').value = V.t <= 0 ? 0 : Math.round(xAt(V.t) * 4000);
     set('play', V.playing ? 'Pause' : V.t === 0 ? 'Detonate' : V.t >= 14 * 86400 ? 'Again' : 'Play');
+    const lk = $('lock'); lk.hidden = !(V.bg === 'camera' && V.sensor); if (!lk.hidden) { set('lock', locked() ? 'Locked' : 'Lock'); lk.setAttribute('aria-pressed', locked()); }
+    if (!locked() && V.later) { const l = V.later; V.later = null; l.forEach((fn) => fn()); }
+    if (V.t === 0 && V.lockBy === false) V.lockBy = null;
     const off = norm(R.az - lookAz()), half = Math.atan(tn[0]) / D;
     set('bearing', `${S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${km(R.d)} ${compass(R.az)}${V.sensor && V.bg === 'camera' ? (V.north ? `\nYou face ${compass(lookAz())} ${Math.round(lookAz())}°` : '\nNo compass. Fix direction') : ''}`);
     if (!$('sheet').hidden && V.page === 'map') cone(tn);
@@ -413,6 +436,7 @@
   document.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => open(b.dataset.tab)));
   $('close').onclick = shut; $('bearing').onclick = () => open('map'); addEventListener('keydown', (e) => { if (e.key === 'Escape') shut(); });
   const lookAtBomb = () => { V.az = R.az; V.el = 7; V.follow = true; };
+  $('lock').onclick = () => { V.lockBy = !locked(); V.told = false; V.uiDirty = true; toast(V.lockBy ? 'Locked. Nothing recalibrates until you unlock.' : 'Unlocked. The compass corrects the direction again.', 3500); };
   $('turn').onclick = () => { if (V.sensor && V.bg === 'camera') toast('Turn the phone that way.'); else lookAtBomb(); };
 
   // Yield slider: 0.02 kt to 50 Mt, logarithmic
@@ -423,7 +447,7 @@
   const bind = (id, fn) => ($(id).oninput = (e) => { fn(+e.target.value); solve(); sync(id); });
   bind('yield', (v) => { const w = Math.pow(10, Y0 + (v / 1000) * (Y1 - Y0)); S.W = +w.toPrecision(2); });
   bind('hob', (v) => (S.hob = v)); bind('eye', (v) => (S.eye = v)); bind('vis', (v) => (S.vis = v)); bind('wind', (v) => (S.wind = v)); bind('from', (v) => (S.from = v));
-  bind('fov', (v) => (S.fov = v)); bind('yaw', (v) => { if (!(V.sensor && V.bg === 'camera')) V.az += v - S.yaw; S.yaw = v; F.lock = true; aim(); }); bind('pit', (v) => { if (!(V.sensor && V.bg === 'camera')) V.el += v - S.pit; S.pit = v; });
+  bind('fov', (v) => (S.fov = v)); bind('lag', (v) => (S.lag = v)); bind('yaw', (v) => { if (!(V.sensor && V.bg === 'camera')) V.az += v - S.yaw; S.yaw = v; F.lock = true; hist.length = 0; aim(); }); bind('pit', (v) => { if (!(V.sensor && V.bg === 'camera')) V.el += v - S.pit; S.pit = v; });
   $('classic').onclick = () => { S.hob = Math.round((62 * Math.pow(S.W, 0.4)) / 20) * 20; solve(); sync(); };
   document.querySelectorAll('[data-eye]').forEach((b) => (b.onclick = () => { S.eyeMode = b.dataset.eye; save(); sync(); }));
   $('count').onchange = (e) => { S.count = clamp(+e.target.value || 0, 0, 600000); save(); };
@@ -440,7 +464,7 @@
       ['Windows break, 1 psi', '#c79a00', P.reach((d) => P.overpressure(S.W, d, S.hob), 1)]];
   };
   function sync(skip) {
-    const val = { yield: Math.round(((Math.log10(S.W) - Y0) / (Y1 - Y0)) * 1000), hob: S.hob, eye: S.eye, vis: S.vis, wind: S.wind, from: S.from, fov: S.fov, yaw: S.yaw, pit: S.pit, count: S.count };
+    const val = { yield: Math.round(((Math.log10(S.W) - Y0) / (Y1 - Y0)) * 1000), hob: S.hob, eye: S.eye, vis: S.vis, wind: S.wind, from: S.from, fov: S.fov, lag: S.lag, yaw: S.yaw, pit: S.pit, count: S.count };
     for (const k in val) if (k !== skip) $(k).value = val[k];
     $('labels').checked = S.labels; $('snd').checked = S.snd;
     set('yieldOut', yieldText(S.W)); set('hobOut', S.hob ? `${S.hob} m` : 'on the ground');
@@ -450,7 +474,7 @@
     $('classic').hidden = P.cloud(S.W, 60, S.hob).joins;
     document.querySelectorAll('[data-eye]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.eye === S.eyeMode));
     set('eyeOut', `${S.eye} m`); set('visOut', `${S.vis} km`); set('windOut', `${S.wind} km/h`); set('fromOut', `${S.from}° ${compass(S.from)}`);
-    set('fovOut', `${S.fov}°`); set('yawOut', `${S.yaw.toFixed(1)}°`); set('pitOut', `${S.pit.toFixed(1)}°`);
+    set('fovOut', `${S.fov}°`); set('lagOut', `${S.lag} ms`); set('yawOut', `${S.yaw.toFixed(1)}°`); set('pitOut', `${S.pit.toFixed(1)}°`);
     document.querySelectorAll('#places button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.k === S.place));
     document.querySelectorAll('[data-roto]').forEach((b) => b.setAttribute('aria-pressed', +b.dataset.roto === S.roto));
     document.querySelectorAll('[data-bg]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.bg === V.bg));
@@ -466,9 +490,9 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 8', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 9', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
-      `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
+      `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
       `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
       `Errors: ${V.errs.slice(-3).join(' | ') || 'none'}`];
@@ -502,7 +526,7 @@
         if (e.name === 'NotAllowedError' || e.name === 'NotFoundError') throw e;
         s = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
       }
-      video.srcObject = s; await video.play().catch(() => {}); north = null; V.basis = null; V.sensor = false; V.warned = false; S.yaw = 0; fuseReset(); setBg('camera'); shut();
+      video.srcObject = s; await video.play().catch(() => {}); north = null; V.basis = null; V.sensor = false; V.warned = false; V.told = false; V.lockBy = null; S.yaw = 0; hist.length = 0; fuseReset(); pictureClock(); setBg('camera'); shut();
     } catch (e) {
       V.camErr = `${e.name}: ${e.message}`;
       toast(window.claude?.use ? 'The camera is not available here. Open this page in Safari or Chrome on your phone and allow the camera, or load a photo in View.'
@@ -523,7 +547,7 @@
   stage.onpointerdown = (e) => { if (e.target.closest('button')) return; drag = [e.clientX, e.clientY]; stage.setPointerCapture(e.pointerId); };
   stage.onpointermove = (e) => {
     if (!drag) return; const k = (2 * Math.atan(lens()[0])) / D / stage.clientWidth, dx = (e.clientX - drag[0]) * k, dy = (e.clientY - drag[1]) * k; drag = [e.clientX, e.clientY];
-    if (V.sensor && V.bg === 'camera') { S.yaw = norm(S.yaw - dx); F.lock = true; aim(); } else { V.follow = false; V.az = (V.az - dx + 360) % 360; V.el = clamp(V.el + dy, -40, 70); } V.uiDirty = true;
+    if (V.sensor && V.bg === 'camera') { if (locked()) { if (!V.told) { V.told = true; toast('Position is locked. Tap Locked to move the explosion.'); } return; } S.yaw = norm(S.yaw - dx); F.lock = true; hist.length = 0; aim(); } else { V.follow = false; V.az = (V.az - dx + 360) % 360; V.el = clamp(V.el + dy, -40, 70); } V.uiDirty = true;
   };
   stage.onpointerup = stage.onpointercancel = () => { if (drag) { drag = null; save(); } };
 
@@ -572,7 +596,7 @@
   };
   function locate(quiet) {
     if (!navigator.geolocation) { if (!quiet) set('mapNote', 'GPS is not available here. Place yourself on the map.'); return; }
-    navigator.geolocation.getCurrentPosition((g) => { S.me = { lat: g.coords.latitude, lon: g.coords.longitude }; V.placed = true; V.manual = false; moved(); solve(); sync(); if (map) fit(); toast(`GPS found you, accurate to ${Math.round(g.coords.accuracy)} m.`); },
+    navigator.geolocation.getCurrentPosition((g) => settle(() => { S.me = { lat: g.coords.latitude, lon: g.coords.longitude }; V.placed = true; V.manual = false; moved(); solve(); sync(); if (map) fit(); toast(`GPS found you, accurate to ${Math.round(g.coords.accuracy)} m.`); }),
       () => { const m = 'GPS is not available here. Place yourself on the map, or paste your coordinates.'; set('mapNote', m); if (quiet) toast(m, 7000); }, { enableHighAccuracy: true, timeout: 12000 });
   }
   /* ---------- fixing the direction: point at something whose place is known ---------- */
@@ -585,7 +609,7 @@
     tap('gz'); startFix((Math.atan2(e, n) / D + 360) % 360, `Put the cross on the place you tapped, ${km(d)} away.`);
   }
   function startFix(az, text) { fixAz = az; shut(); set('fixText', text); $('fix').hidden = false; }
-  $('fixOk').onclick = () => { S.yaw = norm(S.yaw + norm(fixAz - lookAz())); F.lock = true; V.north = true; aim(); $('fix').hidden = true; V.uiDirty = true; sync(); toast('Direction fixed. It holds until you leave the app.'); };
+  $('fixOk').onclick = () => { S.yaw = norm(S.yaw + norm(fixAz - lookAz())); F.lock = true; V.north = true; hist.length = 0; aim(); $('fix').hidden = true; V.uiDirty = true; sync(); toast('Direction fixed. It holds until you leave the app.'); };
   $('fixNo').onclick = () => { $('fix').hidden = true; };
   let coneL;
   function cone(tn) { // on the map: what the camera sees now
@@ -600,10 +624,11 @@
 
   /* ---------- live data: ground height, weather, buildings ---------- */
   function moved() { V.placed = true; ground(); if (V.bg !== 'demo') loadBuildings(true); }
+  const settle = (fn) => { if (V.bg === 'camera' && locked()) (V.later ??= []).push(fn); else fn(); };
   let gJob = 0;
   async function ground() {
     const j = ++gJob; V.altMe = V.altGz = 0;
-    try { const r = await (await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${S.me.lat.toFixed(4)},${S.gz.lat.toFixed(4)}&longitude=${S.me.lon.toFixed(4)},${S.gz.lon.toFixed(4)}`)).json(); if (j === gJob && r.elevation?.length === 2) { [V.altMe, V.altGz] = r.elevation.map((x) => +x || 0); change(); } } catch { /* flat ground */ }
+    try { const r = await (await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${S.me.lat.toFixed(4)},${S.gz.lat.toFixed(4)}&longitude=${S.me.lon.toFixed(4)},${S.gz.lon.toFixed(4)}`)).json(); if (j === gJob && r.elevation?.length === 2) settle(() => { [V.altMe, V.altGz] = r.elevation.map((x) => +x || 0); change(); }); } catch { /* flat ground */ }
   }
   $('weather').onclick = async (e) => {
     e.target.textContent = 'Loading weather';
@@ -623,9 +648,9 @@
   $('loadB').onclick = () => loadBuildings(false);
 
   /* ---------- go ---------- */
-  document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; else if (V.bg === 'camera') { S.yaw = 0; north = null; fuseReset(); V.sensor = false; } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) V.playing = false; else if (V.bg === 'camera') { S.yaw = 0; north = null; hist.length = 0; fuseReset(); V.sensor = false; } });
   demoCity(); solve(); lookAtBomb(); sync(); if (stage.clientWidth && stage.clientHeight) ui(Status.at(R, 0), view(), lens());
   if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
-  window.NE = { F, lookAz, Sky, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
+  window.NE = { locked, pictureTime, F, lookAz, Sky, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
   requestAnimationFrame(frame);
 }

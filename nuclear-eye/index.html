@@ -11,8 +11,8 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="vendor/leaflet.css?v=8">
-<link rel="stylesheet" href="style.css?v=8">
+<link rel="stylesheet" href="vendor/leaflet.css?v=9">
+<link rel="stylesheet" href="style.css?v=9">
 </head>
 <body data-level="0">
 <main id="stage" aria-label="View of the explosion">
@@ -24,6 +24,7 @@
     <button id="bearing" type="button" title="Open the map"></button>
     <button id="camBtn" type="button">Start camera</button>
   </header>
+  <button id="lock" type="button" aria-pressed="false" hidden>Lock</button>
   <button id="turn" type="button" hidden></button>
   <div id="fix" hidden><i></i><div><p id="fixText"></p><button type="button" id="fixOk">Lined up</button><button type="button" id="fixNo">Cancel</button></div></div>
   <p id="toast" role="status" hidden></p>
@@ -104,6 +105,8 @@
     <div class="seg" role="group" aria-label="Brightness of the flash"><button type="button" data-eye="auto">Auto</button><button type="button" data-eye="eye">Bare eyes</button><button type="button" data-eye="film">Dark filter</button></div>
     <p class="note">Bare eyes shows the blinding flash. The dark filter shows the fireball itself, like test footage. Auto uses bare eyes in real time and the filter in slow motion or when you scrub.</p>
     <label class="f">Lens width <output id="fovOut"></output><input id="fov" type="range" min="40" max="110" step="1"></label>
+    <label class="f">Picture delay <output id="lagOut"></output><input id="lag" type="range" min="0" max="200" step="5"></label>
+    <p class="note">If the explosion runs ahead of the picture when you turn the phone, raise this. If it drags behind, lower it.</p>
     <label class="f">Compass correction <output id="yawOut"></output><input id="yaw" type="range" min="-180" max="180" step="0.5"></label>
     <label class="f">Horizon correction <output id="pitOut"></output><input id="pit" type="range" min="-20" max="20" step="0.5"></label>
     <label class="check"><input id="labels" type="checkbox" checked> Show building labels in the view</label>
@@ -113,13 +116,13 @@
     <pre id="checkOut" hidden></pre>
   </div>
 </section>
-<script src="vendor/leaflet.js?v=8"></script>
-<script src="vendor/geomag.js?v=8"></script>
-<script src="vendor/tile.js?v=8"></script>
-<script src="js/physics.js?v=8"></script>
-<script src="js/status.js?v=8"></script>
-<script src="js/buildings.js?v=8"></script>
-<script src="js/render.js?v=8"></script>
-<script src="js/app.js?v=8"></script>
+<script src="vendor/leaflet.js?v=9"></script>
+<script src="vendor/geomag.js?v=9"></script>
+<script src="vendor/tile.js?v=9"></script>
+<script src="js/physics.js?v=9"></script>
+<script src="js/status.js?v=9"></script>
+<script src="js/buildings.js?v=9"></script>
+<script src="js/render.js?v=9"></script>
+<script src="js/app.js?v=9"></script>
 </body>
 </html>
