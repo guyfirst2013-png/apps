@@ -11,8 +11,8 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="vendor/leaflet.css?v=19">
-<link rel="stylesheet" href="style.css?v=19">
+<link rel="stylesheet" href="vendor/leaflet.css?v=20">
+<link rel="stylesheet" href="style.css?v=20">
 </head>
 <body data-level="0">
 <main id="stage" aria-label="View of the explosion">
@@ -96,6 +96,7 @@
     <div class="chips"><button type="button" id="classic" hidden>Lower it for a full mushroom</button></div>
     </div>
     <label class="f line">Countdown before detonation (ms) <input id="count" type="number" min="0" max="600000" step="1" value="0"></label>
+    <p class="note" id="landNote" hidden></p>
     <table id="ranges"><caption>How far each effect reaches</caption><tbody></tbody></table>
   </div>
 
@@ -151,19 +152,20 @@
     <pre id="checkOut" hidden></pre>
   </div>
 </section>
-<script src="vendor/leaflet.js?v=19"></script>
-<script src="vendor/geomag.js?v=19"></script>
-<script src="vendor/tile.js?v=19"></script>
-<script src="js/physics.js?v=19"></script>
-<script src="js/rock.js?v=19"></script>
-<script src="js/future.js?v=19"></script>
-<script src="js/status.js?v=19"></script>
-<script src="js/buildings.js?v=19"></script>
-<script src="js/render.js?v=19"></script>
-<script src="js/burn.js?v=19"></script>
-<script src="js/selfie.js?v=19"></script>
-<script src="js/track.js?v=19"></script>
-<script src="js/film.js?v=19"></script>
-<script src="js/app.js?v=19"></script>
+<script src="vendor/leaflet.js?v=20"></script>
+<script src="vendor/geomag.js?v=20"></script>
+<script src="vendor/tile.js?v=20"></script>
+<script src="js/physics.js?v=20"></script>
+<script src="js/rock.js?v=20"></script>
+<script src="js/future.js?v=20"></script>
+<script src="js/world.js?v=20"></script>
+<script src="js/status.js?v=20"></script>
+<script src="js/buildings.js?v=20"></script>
+<script src="js/render.js?v=20"></script>
+<script src="js/burn.js?v=20"></script>
+<script src="js/selfie.js?v=20"></script>
+<script src="js/track.js?v=20"></script>
+<script src="js/film.js?v=20"></script>
+<script src="js/app.js?v=20"></script>
 </body>
 </html>

@@ -53,8 +53,8 @@ onmessage = async ({ data }) => {
     const p = c.getImageData(0, 0, S, S).data, x = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { x[i] = (p[i * 4] / 255 - 0.485) / 0.229; x[n + i] = (p[i * 4 + 1] / 255 - 0.456) / 0.224; x[2 * n + i] = (p[i * 4 + 2] / 255 - 0.406) / 0.225; }
     const y = (await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', x, [1, 3, S, S]) }))[session.outputNames[0]].data;
-    const hi = Float32Array.from(y).sort()[n * 0.97 | 0] || 1, sky = new Uint8Array(n); for (let i = 0; i < n; i++) sky[i] = 255 * st(0.03, 0.008, y[i] / hi);
+    const hi = Float32Array.from(y).sort()[n * 0.97 | 0] || 1, sky = new Uint8Array(n), near = new Uint8Array(n); for (let i = 0; i < n; i++) { sky[i] = 255 * st(0.03, 0.008, y[i] / hi); near[i] = 255 * Math.sqrt(Math.max(0, Math.min(1, y[i] / hi))); } // near: for water that comes in from far away
     const map = shadows(y, data.t, data.light), ms = performance.now() - t0;
-    postMessage({ map, sky, S, ms, id: data.id }, [map.buffer, sky.buffer]);
+    postMessage({ map, near, sky, S, ms, id: data.id }, [map.buffer, near.buffer, sky.buffer]);
   } catch (e) { postMessage({ error: String(e && e.message || e), id: data.id }); }
 };

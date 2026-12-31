@@ -20,9 +20,10 @@
   function solve(o) { // {W, h, east, north, up, vis, windKmh, windFrom, place}: position of the observer relative to ground zero
     const d = Math.hypot(o.east, o.north), slant = Math.hypot(d, o.h - o.up);
     const pl = PLACES[o.place], lim = P.burnLimits(o.W);
-    const total = P.heatTotal(o.W, slant, o.h, o.vis), heat = total * pl.heat;
-    const psi = P.overpressure(o.W, d, o.h), arrive = P.arrival(o.W, slant);
-    const prompt = P.promptDose(o.W, slant) * pl.gamma;
+    const land = o.land || {}, sh = land.shield || { heat: 1, blast: 1 };
+    const total = P.heatTotal(o.W, slant, o.h, o.vis) * sh.heat, heat = total * pl.heat;
+    const psi = P.overpressure(o.W, d, o.h) * sh.blast, arrive = P.arrival(o.W, slant);
+    const prompt = P.promptDose(o.W, slant) * pl.gamma * (sh.heat < 0.5 ? 0.1 : 1);
     const fo = P.falloutAt(o.W, o.h, o.windKmh, o.windFrom, o.east, o.north);
     fo.rate *= pl.fall;
     // When do these reach the point of no return?
@@ -42,7 +43,9 @@
     const s = { ...o, d, slant, pl, lim, total, heat, psi, arrive, prompt, fo, swallowed, doseEnd,
       tBurn: lim.map(when), tChar: when(30), wind: P.wind(psi) };
     s.radDeath = doseEnd > 50 ? 86400 : doseEnd > 30 ? 2 * 86400 : doseEnd > 10 ? 7 * 86400 : doseEnd > 6 ? 14 * 86400 : Infinity;
-    s.deathBy = [['fireball', swallowed], ['heat', s.tChar], ['blast', psi >= pl.dead ? arrive : Infinity], ['radiation', s.radDeath]]
+    s.sea = land.sea || null; s.rocks = land.rocks || null; const floor = o.eye || 0, w = s.sea, k = s.rocks;
+    const drown = w && (o.place === 'shelter' ? w.depth > 0.5 : w.depth > floor + 1.2) ? w.arrive : Infinity, buried = k && (k.thick > 0.8 || k.big > 4 && k.thick > 0.15) && o.place !== 'shelter' ? k.arrive : Infinity;
+    s.deathBy = [['fireball', swallowed], ['heat', s.tChar], ['blast', psi >= pl.dead ? arrive : Infinity], ['radiation', s.radDeath], ['wave', drown], ['rocks', buried]]
       .sort((a, b) => a[1] - b[1])[0];
     return s;
   }
@@ -50,14 +53,31 @@
   const XRAY = 0.0001; // Gy, one chest X-ray
   const count = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} million` : n >= 1000 ? `${Math.round(n / 100) * 100}` : Math.round(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 
+  const deep = (m) => (m < 10 ? `${m.toFixed(1)} m` : `${Math.round(m)} m`);
+  function ground(s, t, o) { // what mountains, water and flying rocks change
+    const w = s.sea, k = s.rocks, sh = s.land?.shield, [cause, td] = s.deathBy, dead = t >= td; if (t <= 0) return o;
+    if (dead && cause === 'wave') return { ...o, level: 4, head: t - td < 20 ? 'The sea just came to visit.' : `You are under ${deep(w.depth)} of water.`, sub: `The wave reached you ${time(w.arrive)} after the hit. You watched it come.` };
+    if (dead && cause === 'rocks') return { ...o, level: 4, head: k.big > 1 ? `A ${deep(k.big)} boulder landed on you.` : 'You were buried by falling rocks.', sub: `They were in the air for ${time(k.arrive)}. ${deep(k.thick)} of rubble lies here now.` };
+    if (dead || o.level === 4) return o;
+    if (k && t < k.arrive && k.arrive - t < 60 && k.size > 0.01) return { ...o, level: 3, head: 'Look up. It is raining rocks.', sub: `They land in ${time(k.arrive - t)}, up to ${deep(k.big)} across.` };
+    if (k && t >= k.arrive && t < k.arrive + 30 && k.size > 0.005) return { ...o, level: Math.max(o.level, k.big > 0.3 ? 3 : 2), head: k.big > 0.3 ? 'Rocks are smashing into the street.' : 'Hot gravel is falling from the sky.', sub: `The biggest ones are ${deep(k.big)} across.` };
+    if (sh && o.level < 2 && t > 0.5 && t < s.arrive + 60 && (sh.heat < 0.4 || sh.blast < 0.75)) return { ...o, head: sh.heat < 0.4 ? 'A mountain just saved your skin.' : 'The hills took part of that for you.', sub: `The ${Math.round(sh.ridge)} m high ridge ${Math.round(sh.away / 1000)} km from you ${sh.heat < 0.4 ? 'blocks the heat' : 'is in the way'}${sh.blast < 0.97 ? ` and ${Math.round((1 - sh.blast) * 100)}% of the blast` : ''}.` };
+    if (w && w.run > 1) {
+      const left = w.arrive - t; if (w.depth > 0) {
+        if (t >= w.arrive) return { ...o, level: Math.max(o.level, 3), head: w.depth > 2 ? 'The ground floors are gone. You live on an island now.' : 'The sea is in the street.', sub: `${deep(w.depth)} of water, moving like a truck. Do not go down.` };
+        if (left < 900 && t > s.arrive) return { ...o, level: Math.max(o.level, 3), head: left < 40 ? 'Here it comes.' : left < 240 ? 'The sea just pulled back. Do not go and look.' : 'Now go up. High up.', sub: `A ${deep(w.run)} wave reaches you in ${time(left)}. ${s.eye > w.depth ? 'You are high enough, stay there.' : `You need to be ${deep(w.depth + 3)} above the street.`}` };
+      } else if (t > Math.max(w.coastTime, s.arrive + 60) && t < w.arrive + 600 && w.coast < 20000 && o.level < 2) return { ...o, level: Math.max(o.level, 1), head: 'The beach is gone. You are not.', sub: `A ${deep(w.run)} wave hit the shore and stopped before it reached you.` };
+    }
+    return o;
+  }
   // The same fate in other words when it was a meteor
   const SWAP = [['Pick a place, pick a yield, press Detonate.', 'Pick a rock, aim it, let it fall.'], ['That flash was the bomb. Look away.', 'That was not a shooting star. Look away.'], ['You survived the bomb.', 'You survived the meteor.'], ['at ground zero', 'under it'], ['You are part of the mushroom cloud.', 'You are part of the dust that will ruin the weather.']];
   function at(s, t) {
-    const o = at0(s, t), k = P.getRock(); if (!k) return o;
+    let o = at0(s, t); const k = P.getRock(); if (s.deathBy[0] === 'wave' || s.deathBy[0] === 'rocks' || o.level !== 4) o = ground(s, t, o); if (!k || o.level === 4 && (s.deathBy[0] === 'wave' || s.deathBy[0] === 'rocks')) return o;
     if (k.moon) return t > 0 ? { ...o, level: 4, head: t < 5 ? 'Contact.' : t < 120 ? 'There is no you. There is no city. There is no sea.' : t < 86400 ? 'The Earth is a ball of lava with a new ocean of rock.' : 'Give it a few million years and there will be a new Moon.', sub: t < 5 ? '10 km/s. It takes six minutes to finish.' : 'Nobody is left to read this line.' } : { ...o, level: 0, head: 'The Moon looks nice tonight.', sub: 'Enjoy it.' };
     if (t <= 0 && t > -1e9 && t !== 0) return { ...o, head: k.L > 1000 ? 'Say goodbye. To everyone, not only to me.' : k.L > 100 ? 'That is not a plane.' : 'Something is falling out of the sky.', sub: '' };
     if (t > 0 && k.crater && s.d < k.crater / 2) return { ...o, level: 4, head: t < 60 ? 'You are where the crater is going to be.' : 'You are a crater.', sub: `${size(k.crater)} wide. The dinosaurs send their regards.` };
-    if (t > 0 && s.psi < 0.02 && s.heat < 0.5) return { ...o, level: 0, head: 'You are fine. Make a wish.', sub: k.burst ? `It burst ${size(s.h)} above the ground. For you it was a shooting star.` : 'Too far to feel anything but envy.' };
+    if (t > 0 && s.psi < 0.02 && s.heat < 0.5 && !(s.sea && s.sea.run > 1) && !s.rocks) return { ...o, level: 0, head: 'You are fine. Make a wish.', sub: k.burst ? `It burst ${size(s.h)} above the ground. For you it was a shooting star.` : 'Too far to feel anything but envy.' };
     let { head, sub } = o; for (const [a, b] of SWAP) { head = head.replace(a, b); sub = sub.replace(a, b); }
     return { ...o, head, sub };
   }
@@ -74,7 +94,7 @@
 
     /* dead */
     const [cause, td] = s.deathBy;
-    if (t >= td) {
+    if (t >= td && cause !== 'wave' && cause !== 'rocks') {
       const ago = t - td, before = `You lasted ${time(td)}.`;
       if (cause === 'fireball') return say(4, ago < 0.05 ? 'You are inside the fireball.' : ago < 60 ? 'You are plasma.' : 'You are part of the mushroom cloud.', before + (td < 0.1 ? ' That is faster than pain reaches your brain.' : ''));
       if (cause === 'heat') {

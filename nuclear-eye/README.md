@@ -22,6 +22,7 @@ On a computer, double-click index.html to run the sample city or load a photo.
 - js/rock.js: meteors (Collins, Melosh & Marcus 2005)
 - js/future.js: science-fiction weapons with real numbers
 - js/film.js: video recording
+- js/world.js: the real ground between bomb and person: mountains, waves, flying rocks
 - js/app.js: camera, compass, roto, map, timeline, interface
 - sky/: the roto. Small sky model by xiongzhu666 (MIT, github.com/xiongzhu666/Sky-Segmentation-and-Post-processing) and ONNX Runtime Web (MIT). Also raise ?v= in js/app.js when sky/worker.js changes
 - vendor/: Leaflet 1.9.4 (map), geomagnetism 0.2.0 (magnetic north correction), Mapbox vector-tile and pbf (reads OpenFreeMap building tiles)
