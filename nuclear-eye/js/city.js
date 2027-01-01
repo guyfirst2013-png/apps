@@ -119,7 +119,7 @@
 
     /* Loads a place. Shows the flat stand-in first, then each part as it arrives. */
     C.load = async (me, { sunDir, fallback, onList }) => {
-      const key = me.lat.toFixed(4) + ',' + me.lon.toFixed(4); if (C.from === key) return; C.from = key; const job = ++C.job, old = () => job !== C.job; C.state = 'loading'; C.err = ''; let H = () => 0;
+      const key = me.lat.toFixed(4) + ',' + me.lon.toFixed(4); if (C.from === key) return; C.from = key; const job = ++C.job, old = () => job !== C.job; C.state = 'loading'; C.err = ''; C.water = null; let H = () => 0;
       if (!land) terrain(H);
       try {
         const G = await Promise.all([[3200, 129, 13], [20000, 129, 10], [95000, 161, 8]].map(([h, n, z]) => World.grid(me, h, n, z))), e0 = G[0](0, 0), mix = (a, b, k) => a + (b - a) * k, st = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
@@ -151,7 +151,7 @@
         return B.slice(0, 4000);
       };
       const plant = (parts, B, { w, S, n }) => {
-        let seed = 5; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, T = [], im = w.getImageData(0, 0, n, n).data, free = (x, y) => { const X = Math.round(x * S + n / 2), Y = Math.round(n / 2 - y * S); return X >= 0 && Y >= 0 && X < n && Y < n && im[(Y * n + X) * 4] < 90; };
+        let seed = 5; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, T = [], im = w.getImageData(0, 0, n, n).data; C.water = (x, y) => { const X = Math.round(x * S + n / 2), Y = Math.round(n / 2 - y * S); return X >= 0 && Y >= 0 && X < n && Y < n && im[(Y * n + X) * 4] > 127; }; const free = (x, y) => { const X = Math.round(x * S + n / 2), Y = Math.round(n / 2 - y * S); return X >= 0 && Y >= 0 && X < n && Y < n && im[(Y * n + X) * 4] < 90; };
         const add = (x, y, h) => { const d = Math.hypot(x, y); if (d > 7 && d < 1000 && free(x, y)) T.push([x, y, 0, h]); };
         for (const [per, rs] of parts.green) { const r = rs[0]; if (!r || r.length < 4) continue; let a = 1e9, b = -1e9, c = 1e9, d = -1e9; for (const [x, y] of r) { a = Math.min(a, x); b = Math.max(b, x); c = Math.min(c, y); d = Math.max(d, y); } a = Math.max(a, -900); b = Math.min(b, 900); c = Math.max(c, -900); d = Math.min(d, 900); if (b <= a || d <= c) continue; const N = Math.min(900, ((b - a) * (d - c)) / per); for (let i = 0; i < N; i++) { const p = [a + rnd() * (b - a), c + rnd() * (d - c)]; if (within(p, r)) add(p[0], p[1], 5 + rnd() * 7); } }
         for (const [[d], rs] of parts.road) if (d >= 7 && d < 17) for (const r of rs) for (let i = 1; i < r.length; i++) { const a = r[i - 1], b = r[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let s = rnd() * 16; s < L; s += 13 + rnd() * 12) { if (rnd() < 0.45) continue; const q = s / L, o = (d / 2 + 1.8) * (rnd() < 0.5 ? -1 : 1); add(a[0] + (b[0] - a[0]) * q - ((b[1] - a[1]) / L) * o, a[1] + (b[1] - a[1]) * q + ((b[0] - a[0]) / L) * o, 4 + rnd() * 4.5); } }

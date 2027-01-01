@@ -84,7 +84,7 @@
   }
   $('wave').onclick = () => $('wave').classList.toggle('big');
   $('beach').onclick = () => { // move to the shore that the wave hits first
-    const w = R.sea; if (w?.shore == null) return; const k = Math.min(0.995, w.shore + 120 / R.d); if (S.eye > 6) S.eye = 2; S.me = { lat: S.gz.lat + (S.me.lat - S.gz.lat) * k, lon: S.gz.lon + (S.me.lon - S.gz.lon) * k }; S.beach = S.me.lat.toFixed(5) + S.me.lon.toFixed(5); V.manual = true; V.tap = 'gz'; V.t = 0; V.playing = false; moved(); solve(); sync(); shut(); toast('You now stand on the beach. Turn to the hit and press the big button. To come back: Map > Use my GPS position.', 9000);
+    const w = R.sea; if (w?.shore == null) return; const k = Math.min(0.995, w.shore + 120 / R.d); if (S.eye > 6) S.eye = 2; S.me = { lat: S.gz.lat + (S.me.lat - S.gz.lat) * k, lon: S.gz.lon + (S.me.lon - S.gz.lon) * k }; S.beach = S.me.lat.toFixed(5) + S.me.lon.toFixed(5); V.toShore = true; if (city) city.water = null; V.manual = true; V.tap = 'gz'; V.t = 0; V.playing = false; moved(); solve(); sync(); shut(); toast('You now stand on the beach. Turn to the hit and press the big button. To come back: Map > Use my GPS position.', 9000);
   };
   function surge(t, day) { // the wave on its way through the streets
     const w = R.sea; if (!w || w.depth <= 0 || t < w.arrive - 240 || t > w.arrive + 5400) return null; const f = (w.arrive - t) * Math.max(3, 0.7 * Math.sqrt(9.81 * Math.max(w.run, 1))); if (f > Math.max(w.coast * 1.02, 400)) return null;
@@ -231,6 +231,10 @@
   document.querySelectorAll('[data-from]').forEach((b) => (b.onclick = () => { // where to look from
     const roof = Math.max(12, ...((city?.list || []).filter((h) => h.d < 75).map((h) => h.h + 2))); S.eye = b.dataset.from === 'street' ? 2 : b.dataset.from === 'roof' ? Math.round(Math.min(roof, 90)) : Math.round(Math.max(140, roof + 40)); V.follow = false; if (V.t === 0) { V.az = R.az; V.el = b.dataset.from === 'drone' ? -9 : b.dataset.from === 'roof' ? -2 : 5; } document.querySelectorAll('[data-from]').forEach((x) => x.setAttribute('aria-pressed', x === b)); solve(); sync(); }));
   function drawCity(cam, tn, t, flash, now, dt, c) {
+    if (city.water && V.toShore && V.t === 0) { // "Stand on the beach": the detailed map knows the waterline best
+      V.toShore = false; const [e, n] = offset(S.gz, S.me), l = Math.hypot(e, n), u = [e / l, n / l]; let best = null; for (let s = -700; s < 700; s += 3) if (city.water(u[0] * (s - 4), u[1] * (s - 4)) && [0, 6, 12, 18, 24].every((k) => !city.water(u[0] * (s + k), u[1] * (s + k))) && (best === null || Math.abs(s) < Math.abs(best))) best = s;
+      if (best !== null && Math.abs(best + 16) > 8) { S.me = { lat: S.me.lat + (u[1] * (best + 16)) / 110574, lon: S.me.lon + (u[0] * (best + 16)) / (111320 * Math.cos(S.me.lat * D)) }; S.beach = S.me.lat.toFixed(5) + S.me.lon.toFixed(5); cityAt = 0; solve(); moved(); }
+    }
     if (now > cityAt) { cityAt = now + 1000; if (city.state === 'no map' || city.state === 'partly') cityAt = now + 25000;
       city.load({ ...S.me }, { sunDir: sun.dir, fallback: () => { const [e, n] = offset(S.me, S.gz); return Buildings.sample((Math.atan2(e, n) / D + 360) % 360); }, onList: (l, made) => { if (V.bg !== 'demo') return; V.list = l.filter((b) => b.d < 900).slice(0, 320); V.cityList = l; V.dirty = true; set('bldNote', made ? 'The map could not be loaded, so this is an invented city. It tries again by itself.' : `${l.length} real buildings around the place on the map, from OpenStreetMap contributors. Heights that the map does not know are guessed.`); } }).catch((e) => { city.err = String(e.message || e); V.errs.push('city: ' + city.err); }); }
     if (V.cityFor !== V.cityList || V.citySolved !== R) { V.cityFor = V.cityList; V.citySolved = R; Buildings.prepare(city.list, R); cityFate = -1; }
@@ -358,7 +362,7 @@
     if (Sky.state !== 'off') return;
     Sky.state = 'loading';
     try {
-      Sky.w = new Worker('sky/worker.js?v=28');
+      Sky.w = new Worker('sky/worker.js?v=29');
       Sky.w.onerror = (e) => { Sky.state = 'failed'; Sky.err = e.message || 'worker'; };
       Sky.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sky.state = 'ready'; return; }
@@ -414,7 +418,7 @@
     if (Sha.state !== 'off') return;
     Sha.state = 'loading';
     try {
-      Sha.w = new Worker('sky/shadow.js?v=28');
+      Sha.w = new Worker('sky/shadow.js?v=29');
       Sha.w.onerror = (e) => { Sha.state = 'failed'; Sha.err = e.message || 'worker'; };
       Sha.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sha.state = 'ready'; return; }
@@ -777,7 +781,7 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 28', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 29', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, ${gpu ? `${gpu.plates.made} plates, ${Math.round(gpu.plates.px / 1000)}k in ${gpu.plates.parts} parts, ` : ''}speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} pictures a second, ${(V.js || 0).toFixed(1)} ms each${V.meter?.n ? `. Last explosion: ${(V.meter.n / V.meter.s).toFixed(1)} pictures a second, longest wait ${Math.round(V.meter.worst * 1000)} ms` : ''}`,
