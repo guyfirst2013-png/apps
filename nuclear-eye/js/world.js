@@ -16,11 +16,17 @@
   function tile(z, x, y) {
     const k = z + '/' + x + '/' + y; if (tiles.has(k)) return tiles.get(k);
     const t = new Promise((ok, no) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => { try { const c = document.createElement('canvas'); c.width = c.height = 256; const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(im, 0, 0); ok(g.getImageData(0, 0, 256, 256).data); } catch (e) { no(e); } }; im.onerror = () => no(new Error('no height map')); im.src = `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${k}.png`; });
-    tiles.set(k, t); t.catch(() => tiles.delete(k)); if (tiles.size > 60) tiles.delete(tiles.keys().next().value); return t;
+    tiles.set(k, t); t.catch(() => tiles.delete(k)); if (tiles.size > 120) tiles.delete(tiles.keys().next().value); return t;
   }
   async function height(p, z) {
     const n = 2 ** z, X = ((p.lon + 180) / 360) * n, r = p.lat * D, Y = ((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * n, d = await tile(z, ((Math.floor(X) % n) + n) % n, clamp(Math.floor(Y), 0, n - 1)), i = (Math.min(255, (Y % 1) * 256 | 0) * 256 + Math.min(255, (X % 1) * 256 | 0)) * 4;
     return d[i] * 256 + d[i + 1] + d[i + 2] / 256 - 32768;
+  }
+  /* Heights of a square around a place, softened a little: gives a function (metres east, metres north) -> height. Water lies at its own level. */
+  async function grid(me, half, n, z) {
+    const cs = Math.cos(me.lat * D), step = (half * 2) / (n - 1), raw = await Promise.all(Array.from({ length: n * n }, async (_, i) => { const p = { lat: me.lat + (half - ((i / n) | 0) * step) / 110574, lon: me.lon + ((i % n) * step - half) / (111320 * cs) }, h = await height(p, z), w = wet(p, h); return w ? w.level : h; }));
+    let a = Float32Array.from(raw); for (let pass = 0; pass < (z > 11 ? 2 : 1); pass++) { const b = a.slice(); for (let y = 1; y < n - 1; y++) for (let x = 1; x < n - 1; x++) { const i = y * n + x; b[i] = a[i] * 0.4 + (a[i - 1] + a[i + 1] + a[i - n] + a[i + n]) * 0.15; } a = b; }
+    return (x, y) => { const u = clamp((x + half) / step, 0, n - 1.001), v = clamp((half - y) / step, 0, n - 1.001), i = u | 0, j = v | 0, f = u - i, g = v - j, k = j * n + i; return (a[k] * (1 - f) + a[k + 1] * f) * (1 - g) + (a[k + n] * (1 - f) + a[k + n + 1] * f) * g; };
   }
   /* The line from the bomb to the person, as {d, e, w}: metres from the bomb, height, water. */
   async function profile(gz, me, dist) {
@@ -94,6 +100,6 @@
     }
     return L;
   }
-  root.World = { spread, profile, solve, debris, shower, wet, height };
+  root.World = { grid, spread, profile, solve, debris, shower, wet, height };
   if (typeof module !== 'undefined') module.exports = root.World;
 })(typeof window !== 'undefined' ? window : globalThis);

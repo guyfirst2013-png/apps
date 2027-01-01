@@ -37,7 +37,7 @@
     const drop = (R.d * R.d) / (2 * 7.43e6); // earth curvature with normal refraction
     R.cam = [e / 1000, n / 1000, (Math.max(1.6, S.eye + 1.6) + rise - drop) / 1000];
     Buildings.prepare(V.list, R);
-    V.dirty = false; V.uiDirty = true; save(); marks(); drawMap();
+    V.solves = (V.solves || 0) + 1; V.dirty = false; V.uiDirty = true; save(); marks(); drawMap();
   }
   const change = () => { V.dirty = true; };
   /* The real ground between the bomb and you: heights and sea depths load once per pair of places. */
@@ -84,11 +84,11 @@
   }
   $('wave').onclick = () => $('wave').classList.toggle('big');
   $('beach').onclick = () => { // move to the shore that the wave hits first
-    const w = R.sea; if (w?.shore == null) return; const k = Math.min(0.995, w.shore + 120 / R.d); S.me = { lat: S.gz.lat + (S.me.lat - S.gz.lat) * k, lon: S.gz.lon + (S.me.lon - S.gz.lon) * k }; V.manual = true; V.tap = 'gz'; V.t = 0; V.playing = false; moved(); solve(); sync(); shut(); toast('You now stand on the beach. Turn to the hit and press the big button. To come back: Map > Use my GPS position.', 9000);
+    const w = R.sea; if (w?.shore == null) return; const k = Math.min(0.995, w.shore + 120 / R.d); if (S.eye > 6) S.eye = 2; S.me = { lat: S.gz.lat + (S.me.lat - S.gz.lat) * k, lon: S.gz.lon + (S.me.lon - S.gz.lon) * k }; V.manual = true; V.tap = 'gz'; V.t = 0; V.playing = false; moved(); solve(); sync(); shut(); toast('You now stand on the beach. Turn to the hit and press the big button. To come back: Map > Use my GPS position.', 9000);
   };
   function surge(t, day) { // the wave on its way through the streets
     const w = R.sea; if (!w || w.depth <= 0 || t < w.arrive - 240 || t > w.arrive + 5400) return null; const f = (w.arrive - t) * Math.max(3, 0.7 * Math.sqrt(9.81 * Math.max(w.run, 1))); if (f > Math.max(w.coast * 1.02, 400)) return null;
-    const k = clamp(f / Math.max(w.coast, 1), 0, 1), dep = f > 0 ? P.lerp(w.depth, Math.max(w.run - w.ground * 0.5, w.depth), k) : w.depth * clamp(1 - (t - w.arrive - 900) / 4500, 0, 1), a = R.az * D, n = Sha.view && V.bg !== 'demo' ? { ...(V.sensor && V.bg === 'camera' ? turnZ(Sha.view, (V.rot || 0) - Sha.view.rot) : view()), t: lens(true), cv: Sha.near } : null;
+    const k = clamp(f / Math.max(w.coast, 1), 0, 1), dep = f > 0 ? P.lerp(w.depth, Math.max(w.run - w.ground * 0.5, w.depth), k) : w.depth * clamp(1 - (t - w.arrive - 900) / 4500, 0, 1), a = R.az * D, n = Sha.view && V.bg !== 'demo' ? { ...(V.sensor && V.bg === 'camera' ? turnZ(Sha.view, (V.rot || 0) - Sha.view.rot) : view()), t: lens(true), cv: Sha.near } : cityOn() ? { ...view(), t: lens(), cv: maskC, ch: 2 } : null;
     return { g: [Math.sin(a), Math.cos(a)], w: [f < 0 ? Math.min(-1, f) : f, dep, S.eye + 1.6, performance.now() / 1000], near: n && n.cv ? n : null, scale: clamp(S.eye * 0.5, 2.5, 10), light: 0.08 + 0.92 * day, glow: [0.10 * (1 - day), 0.05 * (1 - day), 0.02 * (1 - day)] };
   }
 
@@ -225,6 +225,17 @@
   }
   const path = (g, q) => { g.beginPath(); q.forEach((p, i) => (i ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]))); g.closePath(); };
   const inView = (b, z) => b.x * z[0] + b.y * z[1] > -20;
+  /* The test space: a 3D scene of the real place on the map (js/city.js). drawDemo below is only the stand-in for devices without 3D. */
+  let city = null, cityErr = ''; const cityCv = $('city'); try { city = City.create(cityCv); } catch (e) { cityErr = String(e); console.error(e); }
+  const cityOn = () => !!city && V.bg === 'demo' && !city.lost(); let cityAt = 1500, cityFate = 0;
+  function drawCity(cam, tn, t, flash, now, dt, c) {
+    if (now > cityAt) { cityAt = now + 1000; if (city.state === 'no map' || city.state === 'partly') cityAt = now + 25000;
+      city.load({ ...S.me }, { sunDir: sun.dir, fallback: () => { const [e, n] = offset(S.me, S.gz); return Buildings.sample((Math.atan2(e, n) / D + 360) % 360); }, onList: (l, made) => { if (V.bg !== 'demo') return; V.list = l.filter((b) => b.d < 900).slice(0, 320); V.cityList = l; V.dirty = true; set('bldNote', made ? 'The map could not be loaded, so this is an invented city. It tries again by itself.' : `${l.length} real buildings around the place on the map, from OpenStreetMap contributors. Heights that the map does not know are guessed.`); } }).catch((e) => { city.err = String(e.message || e); V.errs.push('city: ' + city.err); }); }
+    if (V.cityFor !== V.cityList || V.citySolved !== R) { V.cityFor = V.cityList; V.citySolved = R; Buildings.prepare(city.list, R); cityFate = -1; }
+    if (now - cityFate > 120 || cityFate < 0) { cityFate = now; const hf = t > 0 ? P.heatFraction(S.W, t) : 0; city.fates((b) => { const s = Buildings.at(b, t, S.W); s.soot = clamp((b.heat * hf - 8) / 22, 0, 1); if (s.level === 5) s.fall = 1; return s; }, t + '|' + V.solves); }
+    const bs = S.world && t > 0 ? Burn.strength(P, R, t, S.world === 2) : null, k1 = bs?.k1 || [0, 0, 0, 0], k2 = bs?.k2 || [0, 0, 0, 0], g = unit([-R.cam[0], -R.cam[1], Math.max(c.z, 1) / 1000 - R.cam[2]]), heat = clamp(k1[3] * 1.3 + flash * 5, 0, 7);
+    city.draw({ X: cam.x, Y: cam.y, Z: cam.z, tn, eye: S.eye + 1.6, sun: unit(sun.dir), day: clamp((sun.el + 6) / 16, 0, 1), low: clamp(1 - sun.el / 18, 0, 1) * clamp((sun.el + 6) / 8, 0, 1), clock: (now / 1000) % 5000, fogd: clamp(S.vis, 3, 60) * 800, glowDir: g, glow: [1, 0.80, 0.55, heat], fate: [k1[0], k1[1], k1[2], k2[0]], far: [Math.max(R.d - Math.max(c.R, c.stemR), R.d * 0.45), R.d, clamp(S.eye * 0.5, 2.5, 10)] }, maskC, dt);
+  }
   function drawDemo(cam, tn, t, flash) {
     const w = (scene.width = Math.round(stage.clientWidth * Math.min(devicePixelRatio, 2) * 0.75)), h = (scene.height = Math.round(stage.clientHeight * Math.min(devicePixelRatio, 2) * 0.75));
     const pr = project(cam, tn, w, h), day = clamp((sun.el + 6) / 16, 0, 1), low = clamp(1 - sun.el / 18, 0, 1) * day;
@@ -345,7 +356,7 @@
     if (Sky.state !== 'off') return;
     Sky.state = 'loading';
     try {
-      Sky.w = new Worker('sky/worker.js?v=24');
+      Sky.w = new Worker('sky/worker.js?v=25');
       Sky.w.onerror = (e) => { Sky.state = 'failed'; Sky.err = e.message || 'worker'; };
       Sky.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sky.state = 'ready'; return; }
@@ -401,7 +412,7 @@
     if (Sha.state !== 'off') return;
     Sha.state = 'loading';
     try {
-      Sha.w = new Worker('sky/shadow.js?v=24');
+      Sha.w = new Worker('sky/shadow.js?v=25');
       Sha.w.onerror = (e) => { Sha.state = 'failed'; Sha.err = e.message || 'worker'; };
       Sha.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sha.state = 'ready'; return; }
@@ -502,7 +513,8 @@
     const fall = V.fly && t < 0 && t > -V.fly.fall ? V.fly : null; // still on its way down, already lighting up the place
     const pre = V.moon ? (t < 0 ? clamp((t + 1.5) / 1.5, 0, 1) * 0.6 : Math.exp(-t / 4)) * (t !== 0) : V.fly && !V.fut?.clean && t < 3 ? clamp(Math.log10(1 + S.W / Math.max((R.slant / 1000) ** 2, 1)) * 0.3, 0, 0.85) * Math.exp(-Math.abs(t) / (t < 0 ? 1.3 : 0.9)) * (t < 0 && !fall ? 0 : 1) * (t === 0 ? 0 : 1) : 0;
     const raw = clamp(Math.max(Math.log2(1 + rate / 2) / 7.5, pulse, pre), 0, 1), flash = raw * P.lerp(1 / (1 + (t / 3) ** 2), 1, V.film);
-    if (V.bg === 'demo') drawDemo(cam, tn, t, flash * (1 - V.film)); else if (V.bg === 'photo') drawPhoto(); else if (scene.width) scene.width = 0;
+    { const on = cityOn(); if (cityCv.hidden === on) cityCv.hidden = !on; }
+    if (cityOn()) { if (scene.width) scene.width = 0; drawCity(cam, tn, t, flash * (1 - V.film), now, dt, c); } else if (V.bg === 'demo') drawDemo(cam, tn, t, flash * (1 - V.film)); else if (V.bg === 'photo') drawPhoto(); else if (scene.width) scene.width = 0;
     const need = S.roto > 0; let mv = { x: cam.x, y: cam.y, z: cam.z, t: tn }, mask = maskC;
     if (need && V.bg !== 'demo') { skyStart(); skyFeed(flip(cam), now); }
     if (need && V.bg !== 'demo' && Sky.view) {
@@ -510,7 +522,7 @@
       const f = lens(true); mv = live2 ? { ...turnZ(Sky.view, (V.rot || 0) - Sky.view.rot), t: f } : { x: cam.x, y: cam.y, z: cam.z, t: f };
       if (live2 || front()) { const c = front() || S.world && t !== 0 ? selfMask(now, flip(cam)) : pinned(flip(cam)); mask = c.cv; mv = c.view; } // people close to the camera stay unharmed
       else if (!live2) mv = { ...flip(cam), t: f };
-    } else if (need && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
+    } else if (need && !cityOn() && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
     // scorched surroundings
     const sp = $('speed').value; V.anim = (V.anim || 0) + (V.playing ? dt * Math.min(1, sp === 'sweep' ? 1 : +sp) : 0);
     if (burn && burn.lost()) { burn = null; burnErr = 'graphics were reset'; }
@@ -520,7 +532,7 @@
       if (lateNow() || t > -3 && (t !== 0 || V.bg === 'photo')) shaFeed(flip(cam), now);
       if (Sha.view) { const live2 = V.sensor && V.bg === 'camera', q = live2 ? turnZ(Sha.view, (V.rot || 0) - Sha.view.rot) : flip(cam); shadow = { x: q.x, y: q.y, z: q.z, t: lens(true), cv: Sha.cv, stamp: Sha.stamp }; }
     }
-    const bs0 = burn && S.world && Burn.strength(P, R, t, S.world === 2), bs = bs0 && Math.max(...bs0.k1, ...bs0.k2) > 0.015 ? bs0 : null, bc = $('burn');
+    const bs0 = burn && S.world && !cityOn() && Burn.strength(P, R, t, S.world === 2), bs = bs0 && Math.max(...bs0.k1, ...bs0.k2) > 0.015 ? bs0 : null, bc = $('burn');
     if (bs && (V.bg !== 'camera' || video.videoWidth)) {
       const f = lens(true), camera = V.bg === 'camera';
       V.burnW = clamp((V.burnW || 900) * (V.dtAvg > 0.046 ? 0.985 : V.dtAvg < 0.036 ? 1.004 : 1), 420, 1080); // lighter picture on weaker phones
@@ -561,7 +573,7 @@
     if (stage.classList.contains('shake') && V.shakeEl !== V.shakes) { V.shakeEl = V.shakes; V.shakeEnd = now + 1260; }
     Film.frame({ base: (g, w, h) => {
         if (camera && $('burn').hidden) { const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return; const k = Math.max(w / vw, h / vh); g.save(); if (front()) { g.translate(w, 0); g.scale(-1, 1); } g.drawImage(video, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k); g.restore(); }
-        else if (!camera && $('burn').hidden && scene.width) g.drawImage(scene, 0, 0, w, h);
+        else if (!camera && $('burn').hidden && cityOn()) g.drawImage(cityCv, 0, 0, w, h); else if (!camera && $('burn').hidden && scene.width) g.drawImage(scene, 0, 0, w, h);
       }, inset: $('wave').hidden ? null : { cv: $('waveCv'), x: $('wave').offsetLeft / stage.clientWidth, y: $('wave').offsetTop / stage.clientHeight, s: $('wave').offsetWidth / stage.clientWidth }, layers: [...($('burn').hidden || !$('burn').width ? [] : [$('burn')]), ...(gpu && !gpu.empty ? [$('gl')] : [])], shake: now < (V.shakeEnd || 0), count: !$('count3').hidden && $('count3').textContent,
       head: S.words && V.t !== 0 && !(V.t < 0 && !V.fly) && $('head').textContent, sub: $('sub').textContent, level: st.level });
   }
@@ -763,7 +775,7 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 24', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 25', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, ${gpu ? `${gpu.plates.made} plates, ${Math.round(gpu.plates.px / 1000)}k in ${gpu.plates.parts} parts, ` : ''}speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} pictures a second, ${(V.js || 0).toFixed(1)} ms each${V.meter?.n ? `. Last explosion: ${(V.meter.n / V.meter.s).toFixed(1)} pictures a second, longest wait ${Math.round(V.meter.worst * 1000)} ms` : ''}`,
@@ -772,6 +784,7 @@
       `Night: ${lateNow() ? 'yes' : 'no'}${Night.dark ? `, dark, ${Night.n} pictures laid over each other` : ''}, brightness ${Night.med ?? '?'}, sky from the ${Sky.from || 'nothing yet'}, lens ${Night.lens || 'left alone'}`,
       `Holding on to the picture: ${V.held ? `${Eye.on ? 'yes' : 'searching'}, match ${Math.round(Eye.score * 100)}%, ${Eye.keys.length} places, ${Eye.ms.toFixed(1)} ms, started over ${Eye.resets} times` : 'off (starts with the explosion)'}`,
       `Recording: ${Film.able() ? `possible, ${['video/mp4', 'video/webm'].filter((t) => MediaRecorder.isTypeSupported(t)).join(' and ')}${Film.type ? `, last one ${Film.type}, microphone ${Film.mic}, ${Film.info || 'not finished'}` : ''}` : 'not possible'}${Film.err ? `, ${Film.err}` : ''}`,
+      `Test space: ${cityErr ? `failed: ${cityErr.slice(0, 300)}` : city ? `${city.state}, ${city.list.length} buildings, ${city.trees} trees${city.err ? `, ${city.err}` : ''}` : 'flat drawing only'}`,
       `Ground: ${V.line ? `${V.line.length} heights, ${V.line[0].w ? 'water' : 'land'} at the bomb` : 'no heights'}${V.lineErr ? `, ${V.lineErr}` : ''}`,
       `Shadows: ${Sha.state}${Sha.view ? `, ${Math.round(Sha.ms)} ms` : ''}${Sha.err ? `, ${Sha.err}` : ''}`,
       `Burning: ${burnErr ? `failed: ${burnErr.slice(0, 200)}` : burn ? `ok, ${$('burn').width} px` : 'missing'}`,
@@ -929,7 +942,7 @@
       solve(); sync(); e.target.textContent = 'Live weather loaded';
     } catch { e.target.textContent = 'Live weather is not available on this page'; }
   };
-  function demoCity() { V.sampleOn = true; const [e, n] = offset(S.me, S.gz); V.list = Buildings.sample((Math.atan2(e, n) / D + 360) % 360); set('bldNote', 'This is an invented sample city. Real buildings load by themselves when the camera is on, or with the button above.'); }
+  function demoCity() { V.sampleOn = true; if (city) { city.from = ''; cityAt = performance.now() + 400; } const [e, n] = offset(S.me, S.gz); V.list = Buildings.sample((Math.atan2(e, n) / D + 360) % 360); set('bldNote', 'This is an invented sample city. Real buildings load by themselves when the camera is on, or with the button above.'); }
   async function loadBuildings(quiet) {
     const key = S.me.lat.toFixed(3) + S.me.lon.toFixed(3); if (quiet && V.listFor === key) return;
     set('bldNote', 'Loading buildings.');
@@ -942,6 +955,6 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden && Film.on) filmStop(); if (document.hidden) V.playing = false; else if (V.bg === 'camera') { S.yaw = 0; north = null; hist.length = 0; fuseReset(); V.sensor = false; } });
   demoCity(); solve(); lookAtBomb(); sync(); if (stage.clientWidth && stage.clientHeight) ui(Status.at(R, 0), view(), lens());
   if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
-  window.NE = { get gpu() { return gpu; }, locked, pictureTime, F, lookAz, Sky, Night, Sha, Me, Seg, stones, surge, change, Eye, view, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
+  window.NE = { city, get gpu() { return gpu; }, locked, pictureTime, F, lookAz, Sky, Night, Sha, Me, Seg, stones, surge, change, Eye, view, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
   requestAnimationFrame(frame);
 }

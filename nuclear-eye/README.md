@@ -24,6 +24,7 @@ On a computer, double-click index.html to run the sample city or load a photo.
 - js/film.js: video recording
 - js/world.js: the real ground between bomb and person: mountains, waves, flying rocks
 - js/mp4.js: turns the browser's recording into an ordinary MP4 that phone galleries play in full
+- js/city.js: the test space, a 3D scene of the real place on the map
 - js/app.js: camera, compass, roto, map, timeline, interface
 - sky/: the roto. Small sky model by xiongzhu666 (MIT, github.com/xiongzhu666/Sky-Segmentation-and-Post-processing) and ONNX Runtime Web (MIT). Also raise ?v= in js/app.js when sky/worker.js changes
 - vendor/: Leaflet 1.9.4 (map), geomagnetism 0.2.0 (magnetic north correction), Mapbox vector-tile and pbf (reads OpenFreeMap building tiles)

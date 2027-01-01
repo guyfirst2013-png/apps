@@ -130,7 +130,7 @@
       vec3 tr=(tHot*hot*pow(line,1.5)*3.4+tCore*hot*pow(line,4.)*7.)*t2;
       float wid=(mt.z*.11*(1.+age*.035)+px*2.)*(.7+.8*n3(P*.55+7.)), sm=(1.-smoothstep(wid*.12,wid,ds*(1.+wob*1.4)))*thick*1.7*(.55+.9*n3(P*.9+C*1.3-vec3(0.,0.,age*.01)))*(1.-exp(-age*1.2))*exp(-age/240.)*t2*step(.001,end-s);
       vec3 smc=mix(vec3(.06,.065,.08),mix(vec3(.93,.93,.95),vec3(1.,.72,.5),day.y),day.x)+vec3(1.,.4,.12)*exp(-age*.7);
-      sm=clamp(sm*mk.y,0.,.93)*(1.-al); col+=smc*sm; al+=sm;
+      sm*=smoothstep(1.2,3.5,length(C-cam)/max(wid,1e-4))*smoothstep(.015,.12,dn); sm=clamp(sm*mk.y,0.,.93)*(1.-al); col+=smc*sm; al+=sm;
       if(mt.w<=0.){ vec3 hd=mbi+md*mt.x-cam; float hr=length(hd), a2=acos(clamp(dot(rd,hd/hr),-1.,1.)), lit=pow(clamp(1.-(mb.z+md.z*mt.x)/80.,0.,1.),2.);
         float sz=mt.z*.16/hr+.0028; float gl2=(pow(sz/(a2+sz),2.)*5.+pow(sz/(a2+sz),1.05)*.55)*(.25+lit*3.); vec3 gcol=mk.x<.5?vec3(1.,.93,.78):mk.x<1.5?vec3(1.,.40,.18):vec3(1.,.9,.78);
         if(mk.x>.5&&mk.x<1.5){ // torpedo: a pulsing star with slowly turning rays
@@ -186,7 +186,7 @@
   float fb(vec3 p,float far){ float a=n3(p)*.55, k=.55; float f1=smoothstep(900.,120.,far), f2=smoothstep(220.,25.,far), f3=smoothstep(60.,6.,far);
     a+=f1*.25*n3(p*3.1+.37); k+=f1*.25; a+=f2*.14*n3(p*9.7+.71); k+=f2*.14; a+=f3*.10*n3(p*29.+.13); k+=f3*.10; return a/k; }
   float top(vec2 p){ vec2 c=vec2(-g.y,g.x); float al=dot(p,c), bend=(n3(vec3(al*.0009,.3,w.w*.004))-.5)*min(w.y*7.,260.)+(n3(vec3(al*.006,.6,w.w*.012))-.5)*min(w.y*1.2,40.);
-    float s=dot(p,g)-w.x+bend; if(s<0.) return -50.; float H=w.y, far=length(p);
+    float s=dot(p,g)-w.x+bend; if(s<0.) return -1e5; float H=w.y, far=length(p);
     float h=H*smoothstep(-.12*H,H*.7+1.,s)*(1.+.30*exp(-s/(H*3.+6.)));
     return h+(n3(vec3(p*.0035,w.w*.03))-.5)*(.6+H*.18)+(n3(vec3(p*.016,w.w*.07))-.5)*(.4+H*.05)*smoothstep(1500.,200.,far)+(n3(vec3(p*.07,w.w*.16))-.5)*.35*smoothstep(200.,20.,far); }
   float h1(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
@@ -197,7 +197,7 @@
       for(int i=0;i<3;i++){ float q=float(i), S=5.+q*4.; vec2 u=v*vec2(1.,tn.y/tn.x)*S+vec2(q*7.3,-w.w*(.7+q*.35)); u.x+=sin(u.y*.9+q)*.18; vec2 id=floor(u), f=fract(u)-.5; float k=h1(id+q*31.); if(k>.80){ vec2 o2=vec2(h1(id+3.),h1(id+9.))-.5; float R=.05+.11*h1(id+17.), d=length(f-o2*.6); b+=(smoothstep(R,R*.75,d)*.18+smoothstep(R*.28,0.,abs(d-R*.85))*.35)*(1.-q*.22); } }
       float silt=n3(vec3(rd*.5+vec3(0.,0.,w.w*.015)));
       vec3 col=mix(vec3(.012,.030,.030),vec3(.13,.24,.20),up*up)*light*(.6+.8*silt)+vec3(.20,.32,.27)*smoothstep(.52,.75,c*.6+c2*.4)*up*up*light+b*.5*light*vec3(.7,.9,.85); o=vec4(col*.95,.95); return; }
-    float t=.5, hit=-1., pt=0.; for(int i=0;i<90;i++){ vec3 p=e+rd*t; if(p.z<top(p.xy)){ hit=t; break; } pt=t; t*=1.085; t+=.12; if(t>9000.||(rd.z>.0&&p.z>w.y*1.8+3.)) break; }
+    float t=.5, hit=-1., pt=0.; for(int i=0;i<90;i++){ vec3 p=e+rd*t; float tp=top(p.xy); if(p.z<tp){ hit=t; break; } if(p.z<-12.) break; pt=t; t*=1.085; t+=.12; if(t>9000.||(rd.z>.0&&p.z>w.y*1.8+3.)) break; }
     if(hit<0.){ o=vec4(0.); return; }
     float a=pt,b=hit; for(int i=0;i<8;i++){ float m=.5*(a+b); vec3 p=e+rd*m; if(p.z<top(p.xy)) b=m; else a=m; }
     vec3 p=e+rd*b; float q=max(b*.01,.25); vec3 nn=normalize(vec3(top(p.xy-vec2(q,0.))-top(p.xy+vec2(q,0.)),top(p.xy-vec2(0.,q))-top(p.xy+vec2(0.,q)),2.*q)); if(nn.z<.05) nn=normalize(vec3(-g,.4));
@@ -207,7 +207,7 @@
     float foam=face*(smoothstep(.50,.68,streak)*.55+smoothstep(.78,1.08,hi+(boil-.5)*.9)*.95+smoothstep(.34,.0,hi+(boil-.5)*.7)*.75)+(1.-face)*smoothstep(.56,.74,boil)*.55; foam=clamp(foam,0.,1.); float fine=fb(vec3(al*.22,p.z*.06+w.w*.12,s*.08),b)*.6+fb(vec3(al*.9,p.z*.3+w.w*.5,s*.3),b)*.4, close=smoothstep(260.,30.,b); foam=clamp(foam+close*face*smoothstep(.50,.66,fine)*.7,0.,1.); boil=mix(boil,fine,close*.6);
     vec3 deep=mix(vec3(.13,.115,.085),vec3(.075,.13,.125),smoothstep(6.,60.,H)), sky=mix(vec3(.06,.07,.10),vec3(.62,.70,.78),light)+glow*.5;
     float sh=.45+.55*clamp(nn.z*.6+hi*.5,0.,1.); vec3 col=deep*(light*1.1+.08)*(.6+.8*boil)*sh+sky*(.06+.5*fr)*(1.-foam)*(1.-.6*face)+vec3(.80,.81,.77)*foam*(light*.80+.10)*(.55+.45*boil/.55)*sh+glow*foam*.25; col=mix(col,sky*.9,1.-exp(-b/3500.));
-    float A=.98; if(useNear>.5){ vec2 m=vec2(dot(rd,mX),dot(rd,mY))/max(dot(rd,mZ),.05)/mT; float nr=texture(M,clamp(m*.5+.5,0.,1.)).r; nr*=nr; A*=1.-smoothstep(.75,1.35,nr*b/scale); }
+    float A=.98; if(useNear>.5){ vec2 m=vec2(dot(rd,mX),dot(rd,mY))/max(dot(rd,mZ),.05)/mT; float nr=dot(texture(M,clamp(m*.5+.5,0.,1.)).rg,useNear>1.5?vec2(0.,1.):vec2(1.,0.)); nr*=nr; A*=1.-smoothstep(.75,1.35,nr*b/scale); }
     o=vec4(col*A,A); }`;
   /* Rocks on ballistic paths, drawn as points: xyz in km like the cloud, w the size in metres. */
   const RVS = `#version 300 es
@@ -264,7 +264,7 @@
     function drawSea(p) {
       sea ??= more(VS, SEA); const u = sea.u; gl.useProgram(sea.q); gl.activeTexture(gl.TEXTURE2); if (!nearTex) { nearTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, nearTex); for (const [k, val] of [['MIN_FILTER', 'LINEAR'], ['MAG_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE']]) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[val]); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); }
       const s = p.sea; if (s.near) { gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, s.near.cv); gl.uniform3fv(u('mX'), s.near.x); gl.uniform3fv(u('mY'), s.near.y); gl.uniform3fv(u('mZ'), s.near.z); gl.uniform2fv(u('mT'), s.near.t); }
-      gl.uniform1i(u('N'), 0); gl.uniform1i(u('M'), 2); for (const k of ['X', 'Y', 'Z']) gl.uniform3fv(u(k), p[k]); gl.uniform2fv(u('tn'), p.tn); gl.uniform2fv(u('g'), s.g); gl.uniform4fv(u('w'), s.w); gl.uniform1f(u('useNear'), s.near ? 1 : 0); gl.uniform1f(u('scale'), s.scale); gl.uniform1f(u('light'), s.light); gl.uniform3fv(u('glow'), s.glow);
+      gl.uniform1i(u('N'), 0); gl.uniform1i(u('M'), 2); for (const k of ['X', 'Y', 'Z']) gl.uniform3fv(u(k), p[k]); gl.uniform2fv(u('tn'), p.tn); gl.uniform2fv(u('g'), s.g); gl.uniform4fv(u('w'), s.w); gl.uniform1f(u('useNear'), s.near ? s.near.ch || 1 : 0); gl.uniform1f(u('scale'), s.scale); gl.uniform1f(u('light'), s.light); gl.uniform3fv(u('glow'), s.glow);
       gl.bindVertexArray(cloudVao); gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     function drawRocks(p, h) {
