@@ -5,11 +5,11 @@
 (function (root) {
   const G = 9.81, D = Math.PI / 180, clamp = (x, a, b) => Math.min(b, Math.max(a, x));
   // lakes below or away from sea level: outline box, surface and usual depth in metres. And dry land below sea level.
-  const LAKES = [[31.05, 31.78, 35.36, 35.6, -438, 200, 'the Dead Sea'], [32.7, 32.9, 35.5, 35.66, -212, 25, 'the Sea of Galilee'], [36.5, 47.2, 46.6, 54.2, -28, 200, 'the Caspian Sea']];
+  const LAKES = [[31.05, 31.78, 35.36, 35.6, -438, 200, 'the Dead Sea'], [32.7, 32.9, 35.5, 35.66, -212, 25, 'the Sea of Galilee', 1.6], [36.5, 47.2, 46.6, 54.2, -28, 200, 'the Caspian Sea']];
   const DRY = [[29.4, 33.3, 35, 36], [28.5, 30.6, 25.8, 29], [35.4, 37, -117.4, -116.3], [32.5, 34, -116.6, -115], [11, 15, 39.6, 42], [42, 43.5, 87, 90.5], [51, 53.7, 3.9, 7.3], [36, 48, 46, 55]];
   const inBox = (b, p) => p.lat > b[0] && p.lat < b[1] && p.lon > b[2] && p.lon < b[3];
   function wet(p, e) { // null on land, otherwise the water here
-    const l = LAKES.find((b) => inBox(b, p) && e < b[4] + 7); if (l) return { depth: l[5], level: l[4], name: l[6] };
+    const l = LAKES.find((b) => inBox(b, p) && e < b[4] + (b[7] || 7)); if (l) return { depth: l[5], level: l[4], name: l[6] };
     return e < -0.5 && !DRY.some((b) => inBox(b, p)) ? { depth: Math.max(1, -e), level: 0, name: 'the sea' } : null;
   }
   const tiles = new Map();
@@ -32,7 +32,7 @@
   async function profile(gz, me, dist) {
     const n = 160, z = clamp(Math.floor(Math.log2((156543 * Math.cos(me.lat * D)) / Math.max(dist / 500, 40))), 3, 11), at = [];
     for (let i = 0; i <= n; i++) at.push({ lat: gz.lat + ((me.lat - gz.lat) * i) / n, lon: gz.lon + ((me.lon - gz.lon) * i) / n });
-    const e = await Promise.all(at.map(async (p) => { const h = await height(p, z); if (z < 10 || h > 0.5) return h; const deep = await height(p, 9); return deep < -0.5 ? deep : h; })); // the detailed maps show the sea near a coast as flat zero, level 9 has the real depth
+    const e = await Promise.all(at.map(async (p) => { const h = await height(p, z); if (z < 10 || Math.abs(h) > 0.5) return h; const deep = await height(p, 9); return deep < -0.5 ? deep : h; })); // the detailed maps show the sea near a coast as flat zero, level 9 has the real depth
     const L = at.map((p, i) => { const w = wet(p, e[i]); return { d: (dist * i) / n, e: w ? w.level : e[i], w }; });
     for (let i = 1; i < n - 1; i++) if (!L[i].w && L[i].e < 3 && L[i - 1].w && (L[i + 1].w || L[i + 2].w)) L[i] = { ...L[i - 1], d: L[i].d }; // stray dots in open water
     return L;
