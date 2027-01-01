@@ -173,12 +173,12 @@
   const front = () => V.self && V.bg === 'camera'; // selfie: the front camera looks the other way and the screen shows it mirrored
   const neg = (p) => p.map((k) => -k), flip = (c) => (front() ? { ...c, x: neg(c.x) } : c); // directions of the picture as the camera delivers it
   /* From detonation on, the camera picture itself holds the direction: see track.js */
-  const Eye = Track.create();
+  const Eye = Track.remote('js/trackworker.js?v=31');
   const tracking = () => V.bg === 'camera' && !V.self && V.sensor && !!V.basis && locked();
   function follow(now) {
     if (!tracking() || !video.videoWidth) { if (Eye.keys.length || Eye.fix) { Eye.reset(true); burn?.forget(); } V.held = null; return; }
     const at = V.rot + '|' + S.fov; if (Eye.at !== at || V.t === 0 && Eye.t > 0) { Eye.at = at; Eye.reset(true); burn?.forget(); V.held = null; } Eye.t = V.t;
-    const n = Eye.resets; V.held = Eye.step(video, video.videoWidth, video.videoHeight, basisAt(pictureTime()), lens(true), V.speed || 0, now);
+    const n = Eye.resets; V.held = Eye.step(video, video.videoWidth, video.videoHeight, basisAt(pictureTime()), lens(true), V.speed || 0, now, pictureTime());
     if (Eye.resets !== n) burn?.forget();
   }
   const view = () => { if (!(V.sensor && V.bg === 'camera' && V.basis)) return fromAngles(V.az, V.el); if (V.held) return V.held; const b = basisAt(pictureTime()); return V.self ? { x: b.x, y: b.y, z: neg(b.z) } : b; };
@@ -362,7 +362,7 @@
     if (Sky.state !== 'off') return;
     Sky.state = 'loading';
     try {
-      Sky.w = new Worker('sky/worker.js?v=30');
+      Sky.w = new Worker('sky/worker.js?v=31');
       Sky.w.onerror = (e) => { Sky.state = 'failed'; Sky.err = e.message || 'worker'; };
       Sky.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sky.state = 'ready'; return; }
@@ -418,7 +418,7 @@
     if (Sha.state !== 'off') return;
     Sha.state = 'loading';
     try {
-      Sha.w = new Worker('sky/shadow.js?v=30');
+      Sha.w = new Worker('sky/shadow.js?v=31');
       Sha.w.onerror = (e) => { Sha.state = 'failed'; Sha.err = e.message || 'worker'; };
       Sha.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sha.state = 'ready'; return; }
@@ -559,7 +559,7 @@
         cap: [Math.max(c.R, 1) / 1000, Math.max(c.H, 1) / 1000, c.z / 1000], stem: [c.stemR / 1000, c.stemTop / 1000, c.k > 0.004 ? c.stemStrength : 0, dust],
         st: [c.morph, heat, 1.6 * Math.log(1 + (Math.max(t, 0) / c.tau) * 9), live ? c.fade : 0], fx: [flash, clamp(heat, 0, 1.2) * 0.85 * cl, shockR, live && shockR > (c.fb / 1000) * 1.1 ? 0.3 * Math.exp(-shockR / (0.9 * Math.cbrt(S.W))) : 0],
         sun: unit([sun.dir[0], sun.dir[1], Math.max(sun.dir[2], 0.4)]), day: [clamp((sun.el + 6) / 16, 0, 1), clamp(1 - sun.el / 20, 0, 1)],
-        film: fall ? 1 : V.film, floorZ: need && V.bg !== 'demo' ? (-R.d / 1000) * 0.045 : 0, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, roto: 1 - engulf,
+        film: fall ? 1 : V.film, floorZ: need && V.bg !== 'demo' ? (-R.d / 1000) * 0.14 : 0 /* 8 degrees: a tilt sensor can be off by a few */, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, roto: 1 - engulf,
       } : null, dt);
     }
     waveMap(t, now); filmFrame(now, st);
@@ -782,14 +782,14 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 30', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 31', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, ${gpu ? `${gpu.plates.made} plates, ${Math.round(gpu.plates.px / 1000)}k in ${gpu.plates.parts} parts, ` : ''}speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} pictures a second, ${(V.js || 0).toFixed(1)} ms each${V.meter?.n ? `. Last explosion: ${(V.meter.n / V.meter.s).toFixed(1)} pictures a second, longest wait ${Math.round(V.meter.worst * 1000)} ms` : ''}`,
       `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px, ${Sky.keys.length} directions pinned` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
       ...(Seg.state === 'off' ? [] : [`Selfie: ${Seg.state}, ${Math.round(Seg.ms)} ms${Seg.err ? `, ${Seg.err}` : ''}`]),
       `Night: ${lateNow() ? 'yes' : 'no'}${Night.dark ? `, dark, ${Night.n} pictures laid over each other` : ''}, brightness ${Night.med ?? '?'}, sky from the ${Sky.from || 'nothing yet'}, lens ${Night.lens || 'left alone'}`,
-      `Holding on to the picture: ${V.held ? `${Eye.on ? 'yes' : 'searching'}, match ${Math.round(Eye.score * 100)}%, ${Eye.keys.length} places, ${Eye.ms.toFixed(1)} ms, started over ${Eye.resets} times` : 'off (starts with the explosion)'}`,
+      `Holding on to the picture: ${V.held ? `${Eye.on ? 'yes' : 'searching'}, match ${Math.round(Eye.score * 100)}%, ${Eye.keys.length} places, ${Eye.ms.toFixed(1)} ms, ${Eye.mode}${Eye.wait ? `, answer after ${Math.round(Eye.wait)} ms` : ''}, started over ${Eye.resets} times` : 'off (starts with the explosion)'}`,
       `Recording: ${Film.able() ? `possible, ${['video/mp4', 'video/webm'].filter((t) => MediaRecorder.isTypeSupported(t)).join(' and ')}${Film.type ? `, last one ${Film.type}, microphone ${Film.mic}, ${Film.info || 'not finished'}` : ''}` : 'not possible'}${Film.err ? `, ${Film.err}` : ''}`,
       `Test space: ${cityErr ? `failed: ${cityErr.slice(0, 300)}` : city ? `${city.state}, ${city.list.length} buildings, ${city.trees} trees${city.err ? `, ${city.err}` : ''}` : 'flat drawing only'}`,
       `Ground: ${V.line ? `${V.line.length} heights, ${V.line[0].w ? 'water' : 'land'} at the bomb` : 'no heights'}${V.lineErr ? `, ${V.lineErr}` : ''}`,

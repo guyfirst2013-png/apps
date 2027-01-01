@@ -70,17 +70,15 @@
     return { b: turn(b, [-(c - roll * sx), a + roll * sy, roll]), votes: best.l.length, off: Math.hypot(a, c) / D };
   }
   function create() {
-    const cv = document.createElement('canvas'), g = cv.getContext('2d', { willReadFrequently: true });
     const T = { keys: [], map: [], votes: 0, fix: null, on: false, ms: 0, score: 0, lost: 0, resets: 0, moved: 0 };
     // the correction, kept as the way from the sensor's view to the true one
     const rel = (a, b) => [a.x, a.y, a.z].map((p) => [dot(p, b.x), dot(p, b.y), dot(p, b.z)]), put = (m, b) => { const f = (r) => [0, 1, 2].map((i) => r[0] * b.x[i] + r[1] * b.y[i] + r[2] * b.z[i]); return square({ x: f(m[0]), y: f(m[1]), z: f(m[2]) }); };
     T.reset = (all) => { T.keys = []; T.map = []; T.out = null; T.lost = 0; if (all) { T.fix = null; T.slow = null; } T.on = false; };
-    T.apply = (b) => (T.fix ? put(T.fix, b) : b);
-    /* src: camera picture, s: the sensor's view of it, tan: half width and height. Returns the true view. */
-    T.step = (src, sw, sh, s, tan, speed, now) => {
-      const t0 = performance.now(), w = sw < sh ? 96 : 168, h = Math.round(w * sh / sw / 4) * 4; if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; T.reset(true); }
-      g.imageSmoothingEnabled = true; g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, w, h); const p = g.getImageData(0, 0, w, h).data, g0 = new Float32Array(w * h); for (let i = 0; i < g0.length; i++) g0[i] = p[i * 4] * 0.3 + p[i * 4 + 1] * 0.59 + p[i * 4 + 2] * 0.11;
-      let same = T.last?.length === g0.length && !!T.out; for (let i = 0; same && i < g0.length; i += 7) same = T.last[i] === g0[i]; if (same) return T.out; T.last = g0; // the camera has no new picture yet
+    T.apply = (b, fix = T.fix) => (fix ? put(fix, b) : b);
+    /* g0: brightness of the camera picture, w x h. s: the sensor's view of it, tan: half width and height. Returns the true view. */
+    T.see = (g0, w, h, s, tan, speed, now) => {
+      const t0 = performance.now(); if (T.w !== w || T.h !== h) { T.w = w; T.h = h; T.reset(true); }
+      let same = T.last?.length === g0.length && !!T.out; for (let i = 0; same && i < g0.length; i += 7) same = T.last[i] === g0[i]; T.same = same; if (same) return T.out; T.last = g0; // the camera has no new picture yet
       const g1 = half(g0, w, h), g2 = half(g1, w >> 1, h >> 1), md = Float32Array.from({ length: 400 }, (_, i) => g0[(i * 7919) % g0.length]).sort()[200], dark = (T.dark = md < (T.dark ? 50 : 40)), calm = dark ? 60 : 24, I = { lv: [level(g0, w, h, calm), level(g1, w >> 1, h >> 1, calm), level(g2, w >> 2, h >> 2, calm)] }, guess = T.apply(s);
       const key = (b) => { T.keys.push({ lv: I.lv, b, at: now }); if (T.keys.length > 48) T.keys.splice(1, 1); };
       const lampsAt = (out) => { // keep the map of lamps up to date
@@ -130,5 +128,51 @@
     };
     return T;
   }
-  root.Track = { create, fit, angle };
-})(window);
+  const size = (sw, sh) => { const w = sw < sh ? 96 : 168; return [w, Math.round(w * sh / sw / 4) * 4]; };
+  /* Gets a tiny picture out of the camera without making the graphics chip stop and wait: it is ordered now and collected a moment later. */
+  function eyelet() {
+    const c = document.createElement('canvas'); c.width = c.height = 1; const gl = c.getContext('webgl2', { antialias: false, depth: false, powerPreference: 'high-performance' }); if (!gl) return null;
+    const sh = (t, s) => { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); return x; }, q = gl.createProgram();
+    gl.attachShader(q, sh(gl.VERTEX_SHADER, '#version 300 es\nin vec2 a; out vec2 v; void main(){ v=a*.5+.5; gl_Position=vec4(a,0.,1.); }'));
+    gl.attachShader(q, sh(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; in vec2 v; out vec4 o; uniform sampler2D P; uniform vec2 s; void main(){ vec3 c=vec3(0.); for(int y=0;y<6;y++) for(int x=0;x<6;x++) c+=texture(P,v+(vec2(x,y)-2.5)/6.*s).rgb; float l=dot(c/36.,vec3(.3,.59,.11)); o=vec4(l,fract(l*255.),0.,1.); }'));
+    gl.linkProgram(q); if (!gl.getProgramParameter(q, gl.LINK_STATUS)) return null; gl.useProgram(q); gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW); const a = gl.getAttribLocation(q, 'a'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+    const tex = () => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, v] of [['MIN_FILTER', 'LINEAR'], ['MAG_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE']]) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[v]); return t; }, pic = tex(), small = tex(), fb = gl.createFramebuffer(), pb = gl.createBuffer(), us = gl.getUniformLocation(q, 's'); let W = 0, H = 0, fence = null, note = null, asked = 0;
+    return {
+      get busy() { return !!fence; },
+      ask(src, w, h, n, wait) { // the picture stands on its head on purpose: reading starts at the bottom
+        if (W !== w || H !== h) { W = w; H = h; gl.bindTexture(gl.TEXTURE_2D, small); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, small, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); }
+        gl.bindTexture(gl.TEXTURE_2D, pic); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, src); gl.bindFramebuffer(gl.FRAMEBUFFER, fb); gl.viewport(0, 0, w, h); gl.uniform2f(us, 1 / w, 1 / h); gl.drawArrays(gl.TRIANGLES, 0, 3);
+        if (wait) { const d = new Uint8Array(w * h * 4), g = new Float32Array(w * h); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, d); for (let i = 0; i < g.length; i++) g[i] = d[i * 4]; return g; }
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush(); note = n; asked = performance.now();
+      },
+      get() { // null while it is still on its way
+        if (!fence) return null; const s = gl.clientWaitSync(fence, 0, 0); if (s === gl.TIMEOUT_EXPIRED && performance.now() - asked < 400) return null; gl.deleteSync(fence); fence = null; if (s === gl.WAIT_FAILED || s === gl.TIMEOUT_EXPIRED) return null;
+        const d = new Uint8Array(W * H * 4); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pb); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, d); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null); const g = new Float32Array(W * H); for (let i = 0; i < g.length; i++) g[i] = d[i * 4]; return { g, w: W, h: H, note };
+      },
+      drop() { if (fence) gl.deleteSync(fence); fence = null; },
+    };
+  }
+  /* Two ways to run it. Exact: every picture is measured before the effect is drawn on it. Background: for phones where that takes too long,
+     the screen never waits and uses the newest correction on top of the motion sensor. Starts exact and changes by itself. */
+  function remote(url) {
+    const T = { keys: { length: 0 }, fix: null, on: false, ms: 0, score: 0, resets: 0, dark: false, mode: 'exact', wait: 0, cost: 0 }, own = create(); let w = null, eye = null, job = 0, last = 0; const sent = []; // sent: when the pictures went out that have no answer yet
+    try { w = new Worker(url); eye = eyelet(); w.onerror = () => { w = null; T.mode = 'exact'; }; } catch { w = null; } 
+    const take = (d) => { Object.assign(T, { fix: d.fix, on: d.on, score: d.score, resets: d.resets, dark: d.dark, ms: d.ms }); T.keys.length = d.keys; }, cv = eye ? null : document.createElement('canvas');
+    if (w) w.onmessage = ({ data: d }) => { if (d.job !== job) return; T.wait = T.wait * 0.9 + (performance.now() - sent.shift()) * 0.1; if (!d.same) take(d, d.shot); };
+    T.apply = own.apply; T.reset = (all) => { job++; sent.length = 0; eye?.drop(); T.keys.length = 0; T.on = false; if (all) T.fix = null; own.reset(all); w?.postMessage({ reset: true, all }); };
+    T.step = (src, sw, sh, s, tan, speed, now, shot = now) => { // shot: when this picture was taken
+      const [W, H] = size(sw, sh), b = (v) => ({ x: v.x, y: v.y, z: v.z }); let got = null; if (T.w !== W) { if (T.w) T.reset(true); T.w = W; }
+      if (T.mode === 'exact' && eye) {
+        const t0 = performance.now(), g = eye.ask(src, W, H, null, true); own.see(g, W, H, b(s), [...tan], speed, now); take({ ...own, keys: own.keys.length }, shot); const ms = performance.now() - t0; T.cost = T.cost ? T.cost * 0.93 + ms * 0.07 : ms; T.ms = T.cost; T.seen = (T.seen || 0) + 1;
+        if (w && T.seen > 25 && T.cost > 32) { T.mode = 'background'; w.postMessage({ start: own.fix }); } return own.out;
+      }
+      if (eye) got = eye.get(); else if (!sent.length && now - last > 30) { cv.width = W; cv.height = H; const g = cv.getContext('2d', { willReadFrequently: true }); g.drawImage(src, 0, 0, W, H); const p = g.getImageData(0, 0, W, H).data, l = new Float32Array(W * H); for (let i = 0; i < l.length; i++) l[i] = p[i * 4] * 0.3 + p[i * 4 + 1] * 0.59 + p[i * 4 + 2] * 0.11; got = { g: l, w: W, h: H, note: { s: b(s), tan, speed, now, shot } }; last = now; }
+      if (got) { const n = got.note; if (w) { sent.push(performance.now()); w.postMessage({ job, g: got.g, w: got.w, h: got.h, ...n }, [got.g.buffer]); } else { own.see(got.g, got.w, got.h, n.s, n.tan, n.speed, n.now); take({ ...own, keys: own.keys.length }, n.shot); } }
+      if (sent.length && performance.now() - sent[0] > 1500) { sent.length = 0; job++; }
+      if (eye && !eye.busy && sent.length < 2) { eye.ask(src, W, H, { s: b(s), tan: [...tan], speed, now, shot }); }
+      return own.apply(s, T.fix);
+    };
+    return T;
+  }
+  root.Track = { create, fit, angle, size, remote };
+})(globalThis);

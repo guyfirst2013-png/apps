@@ -58,6 +58,7 @@
       float k=n3(u*.9+seed)*.6+(fine? n3(u*2.6)*.4:.2);
       ds=max(ds,(1.-length(vec2(r/stem.w,max(p.z,0.)/hd)))*.9+(k-.55)*1.2);
     }
+    ds-=smoothstep(.72,1.,r/max(stem.w,1e-4))*1.6*step(stem.x*2.6,r); // the skirt of dust thins out instead of ending at a wall
     return max(dcap,ds*.9);
   }
   vec3 fire(float h){ // cooling gas, over-exposed when very hot
@@ -98,7 +99,7 @@
           float crk=n3(p/cap.x*1.05+vec3(0.,0.,-st.z*.4)+seed), cool=clamp(1.5-st.y*1.1,0.,1.);
           float ht=st.y*mix(1.,.35+core*1.1+d*.45,st.x)*mix(.25,1.,inCap)*mix(1.,.15+1.7*crk*crk+core*.8,max(cool,film*.55));
           ht*=mix(1.,.74,film);
-          c*=1.-.55*clamp(st.y*2.,0.,1.)*cool; c+=fire(ht)*step(.02,st.y); c=1.-exp(-c*1.25);
+          c*=1.-.55*clamp(st.y*2.,0.,1.)*cool; c+=fire(ht)*step(.02,st.y); c+=vec3(3.4,2.9,2.1)*(1.-film)*smoothstep(.62,1.05,st.y)*mix(.35,1.,inCap); /* to the bare eye the young fireball is blinding white */ c=1.-exp(-c*1.25);
           col+=T*e*c; T*=1.-e; if(T<.02) break;
         }
         t+=ds;
