@@ -55,7 +55,7 @@
       else { const touch = clamp(1 - o.hob / Math.max(o.fb, 1), 0, 1); Dtc = 2 * Math.pow((0.02 * touch * o.W * 4.184e12) / (1025 * G * Math.PI * 0.052), 0.25); } // about 2 percent of an explosion at the surface goes into waves (Van Dorn 1961)
       let i = 0; while (i < line.length && line[i].w && line[i].w.level === g0.w.level) i++; const coast = line[Math.min(i, line.length - 1)], x = dist - coast.d, wetAll = i >= line.length;
       const from = Math.max(coast.d, Dtc / 2, 100), A = (Math.min(0.14 * Dtc, h) * Dtc) / 2 / from; let time = 0; for (let k = 1; k <= Math.min(i, line.length - 1); k++) time += (line[k].d - line[k - 1].d) / Math.sqrt(G * Math.max(line[k - 1].w.depth, 3));
-      const run = Math.min(Math.max(A ** 0.8 * h ** 0.2, A), 1500), reach = 0.06 * run ** (4 / 3) / 0.035 ** 2, ground = last.e - g0.w.level;
+      const run = Math.min(Math.max(A ** 0.8 * h ** 0.2, A), 1500), reach = 0.06 * run ** (4 / 3) / 0.035 ** 2, ground = o.beach ? Math.min(2, last.e - g0.w.level) : last.e - g0.w.level; // on a beach the height map often measures the hotels behind it
       const depth = wetAll ? run : run * Math.max(0, 1 - x / Math.max(reach, 1)) - ground;
       if (run > 0.15) out.sea = { shore: wetAll ? null : coast.d / dist, name: g0.w.name, deep: h, Dtc, A, run, reach, coast: x, coastTime: time, arrive: time + x / Math.max(3, 0.7 * Math.sqrt(G * Math.max(run, 1))), depth, ground, level: g0.w.level };
     }

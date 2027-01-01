@@ -7,7 +7,7 @@
   Seg.start = () => {
     if (Seg.state !== 'off') return; Seg.state = 'loading';
     try {
-      w = new Worker('person/worker.js?v=27'); w.onerror = (e) => { Seg.state = 'failed'; Seg.err = e.message || 'worker'; done?.(null); };
+      w = new Worker('person/worker.js?v=28'); w.onerror = (e) => { Seg.state = 'failed'; Seg.err = e.message || 'worker'; done?.(null); };
       w.onmessage = ({ data: d }) => {
         if (d.ready) { Seg.state = 'ready'; return; }
         if (d.error) { Seg.err = d.error; if (d.dead || (Seg.fails = (Seg.fails || 0) + 1) > 3) Seg.state = 'failed'; done?.(null); return; }

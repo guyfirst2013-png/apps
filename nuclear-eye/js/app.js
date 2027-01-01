@@ -45,7 +45,7 @@
   function ground3() {
     const dist = Math.hypot(...offset(S.gz, S.me)), key = [S.gz.lat, S.gz.lon, S.me.lat, S.me.lon].map((x) => x.toFixed(3)).join();
     if (key !== lineKey && !V.moon) { lineKey = key; V.line = null; const j = ++lineJob; if (dist > 200 && dist < 3e6) World.profile(S.gz, S.me, dist).then((l) => { if (j === lineJob) settle(() => { V.line = l; V.lineErr = ''; change(); }); }).catch((e) => { V.lineErr = String(e.message || e); }); }
-    const rocks = V.rock && V.rock.kind ? World.debris(V.rock, dist) : null, land = V.line ? World.solve(V.line, { W: S.W, hob: S.hob, eye: S.eye, rock: V.rock && V.rock.kind ? V.rock : V.rock ? { burst: true, moon: V.moon } : null, fb: P.fireballMax(S.W, S.hob) }) : {};
+    const rocks = V.rock && V.rock.kind ? World.debris(V.rock, dist) : null, land = V.line ? World.solve(V.line, { beach: S.beach === S.me.lat.toFixed(5) + S.me.lon.toFixed(5), W: S.W, hob: S.hob, eye: S.eye, rock: V.rock && V.rock.kind ? V.rock : V.rock ? { burst: true, moon: V.moon } : null, fb: P.fireballMax(S.W, S.hob) }) : {};
     if (land.sea && land.sea.deep > 40 && rocks) land.rocks = null; else land.rocks = rocks; // a hit in deep water throws up water, not boulders
     V.stones = land.rocks ? World.shower(V.rock, dist, (Math.atan2(S.me.lon - S.gz.lon, (S.me.lat - S.gz.lat) / Math.cos(S.me.lat * D)) / D + 360) % 360) : []; return land;
   }
@@ -84,7 +84,7 @@
   }
   $('wave').onclick = () => $('wave').classList.toggle('big');
   $('beach').onclick = () => { // move to the shore that the wave hits first
-    const w = R.sea; if (w?.shore == null) return; const k = Math.min(0.995, w.shore + 120 / R.d); if (S.eye > 6) S.eye = 2; S.me = { lat: S.gz.lat + (S.me.lat - S.gz.lat) * k, lon: S.gz.lon + (S.me.lon - S.gz.lon) * k }; V.manual = true; V.tap = 'gz'; V.t = 0; V.playing = false; moved(); solve(); sync(); shut(); toast('You now stand on the beach. Turn to the hit and press the big button. To come back: Map > Use my GPS position.', 9000);
+    const w = R.sea; if (w?.shore == null) return; const k = Math.min(0.995, w.shore + 120 / R.d); if (S.eye > 6) S.eye = 2; S.me = { lat: S.gz.lat + (S.me.lat - S.gz.lat) * k, lon: S.gz.lon + (S.me.lon - S.gz.lon) * k }; S.beach = S.me.lat.toFixed(5) + S.me.lon.toFixed(5); V.manual = true; V.tap = 'gz'; V.t = 0; V.playing = false; moved(); solve(); sync(); shut(); toast('You now stand on the beach. Turn to the hit and press the big button. To come back: Map > Use my GPS position.', 9000);
   };
   function surge(t, day) { // the wave on its way through the streets
     const w = R.sea; if (!w || w.depth <= 0 || t < w.arrive - 240 || t > w.arrive + 5400) return null; const f = (w.arrive - t) * Math.max(3, 0.7 * Math.sqrt(9.81 * Math.max(w.run, 1))); if (f > Math.max(w.coast * 1.02, 400)) return null;
@@ -358,7 +358,7 @@
     if (Sky.state !== 'off') return;
     Sky.state = 'loading';
     try {
-      Sky.w = new Worker('sky/worker.js?v=27');
+      Sky.w = new Worker('sky/worker.js?v=28');
       Sky.w.onerror = (e) => { Sky.state = 'failed'; Sky.err = e.message || 'worker'; };
       Sky.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sky.state = 'ready'; return; }
@@ -414,7 +414,7 @@
     if (Sha.state !== 'off') return;
     Sha.state = 'loading';
     try {
-      Sha.w = new Worker('sky/shadow.js?v=27');
+      Sha.w = new Worker('sky/shadow.js?v=28');
       Sha.w.onerror = (e) => { Sha.state = 'failed'; Sha.err = e.message || 'worker'; };
       Sha.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sha.state = 'ready'; return; }
@@ -777,7 +777,7 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 27', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 28', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
       `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, ${gpu ? `${gpu.plates.made} plates, ${Math.round(gpu.plates.px / 1000)}k in ${gpu.plates.parts} parts, ` : ''}speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} pictures a second, ${(V.js || 0).toFixed(1)} ms each${V.meter?.n ? `. Last explosion: ${(V.meter.n / V.meter.s).toFixed(1)} pictures a second, longest wait ${Math.round(V.meter.worst * 1000)} ms` : ''}`,
