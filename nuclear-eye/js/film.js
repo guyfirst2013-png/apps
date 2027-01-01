@@ -31,12 +31,11 @@
     rec.onstop = end; try { rec.stop(); } catch { end(); }
   }).finally(() => { stopWait = null; }));
   /* layers: pictures over each other, in screen order. text: status line. */
-  F.frame = ({ base, layers, shake, count, print, head, sub, level }) => {
+  F.frame = ({ base, layers, inset, shake, count, head, sub, level }) => {
     if (!F.on) return; const w = cv.width, h = cv.height, sx = shake ? (Math.random() - 0.5) * w * 0.035 : 0, sy = shake ? (Math.random() - 0.5) * w * 0.035 : 0, z = shake ? 1.05 : 1;
     g.setTransform(z, 0, 0, z, (1 - z) * w / 2 + sx, (1 - z) * h / 2 + sy);
-    if (print) { const k = Math.max(w / print.cv.width, h / print.cv.height); g.drawImage(print.cv, (w - print.cv.width * k) / 2, (h - print.cv.height * k) / 2, print.cv.width * k, print.cv.height * k); if (print.white > 0) { g.globalAlpha = print.white; g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.globalAlpha = 1; } return; }
     base(g, w, h); for (const l of layers) g.drawImage(l, 0, 0, w, h);
-    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.setTransform(1, 0, 0, 1, 0, 0); if (inset) g.drawImage(inset.cv, inset.x * w, inset.y * h, inset.s * w, inset.s * w);
     if (count) { g.font = `700 ${Math.round(w * 0.5)}px "Barlow Condensed",sans-serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.shadowColor = '#000a'; g.shadowBlur = 30; g.fillText(count, w / 2, h / 2); g.shadowBlur = 0; g.textAlign = 'start'; g.textBaseline = 'alphabetic'; }
     if (head) {
       const s = Math.round(Math.min(w, h * 0.7) * 0.066), wrap = (t, font, max) => { g.font = font; const o = ['']; for (const x of t.split(' ')) { const n = o[o.length - 1]; if (n && g.measureText(n + ' ' + x).width > max) o.push(x); else o[o.length - 1] = n ? n + ' ' + x : x; } return o; };

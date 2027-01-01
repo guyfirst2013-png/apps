@@ -11,8 +11,8 @@
 <link rel="icon" href="icon.svg">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap">
-<link rel="stylesheet" href="vendor/leaflet.css?v=22">
-<link rel="stylesheet" href="style.css?v=22">
+<link rel="stylesheet" href="vendor/leaflet.css?v=23">
+<link rel="stylesheet" href="style.css?v=23">
 </head>
 <body data-level="0">
 <main id="stage" aria-label="View of the explosion">
@@ -28,8 +28,9 @@
   <button id="lock" type="button" aria-pressed="false" hidden>Lock</button>
   <button id="turn" type="button" hidden></button>
   <div id="fix" hidden><i></i><div><p id="fixText"></p><button type="button" id="fixOk">Lined up</button><button type="button" id="fixNo">Cancel</button></div></div>
+  <button id="wave" type="button" aria-label="Map of the wave. Tap to enlarge" hidden><canvas id="waveCv"></canvas><span id="waveText"></span></button>
   <b id="count3" hidden></b>
-  <div id="print" hidden><canvas id="printCv"></canvas><video id="printVid" playsinline controls loop hidden></video><div><button type="button" data-print="poster">Shadow</button><button type="button" data-print="shot">Selfie</button><button type="button" id="printSave">Save</button><button type="button" id="printShare">Share</button><button type="button" id="printBack">Back</button></div></div>
+  <div id="print" hidden><video id="printVid" playsinline controls loop hidden></video><div><button type="button" id="printSave">Save</button><button type="button" id="printShare">Share</button><button type="button" id="printBack">Back</button></div></div>
   <p id="toast" role="status" hidden></p>
 </main>
 
@@ -97,6 +98,7 @@
     </div>
     <label class="f line">Countdown before detonation (ms) <input id="count" type="number" min="0" max="600000" step="1" value="0"></label>
     <p class="note" id="landNote" hidden></p>
+    <div class="chips"><button type="button" id="beach" hidden>Stand on the beach</button></div>
     <table id="ranges"><caption>How far each effect reaches</caption><tbody></tbody></table>
   </div>
 
@@ -152,21 +154,21 @@
     <pre id="checkOut" hidden></pre>
   </div>
 </section>
-<script src="vendor/leaflet.js?v=22"></script>
-<script src="vendor/geomag.js?v=22"></script>
-<script src="vendor/tile.js?v=22"></script>
-<script src="js/physics.js?v=22"></script>
-<script src="js/rock.js?v=22"></script>
-<script src="js/future.js?v=22"></script>
-<script src="js/world.js?v=22"></script>
-<script src="js/status.js?v=22"></script>
-<script src="js/buildings.js?v=22"></script>
-<script src="js/render.js?v=22"></script>
-<script src="js/burn.js?v=22"></script>
-<script src="js/selfie.js?v=22"></script>
-<script src="js/track.js?v=22"></script>
-<script src="js/mp4.js?v=22"></script>
-<script src="js/film.js?v=22"></script>
-<script src="js/app.js?v=22"></script>
+<script src="vendor/leaflet.js?v=23"></script>
+<script src="vendor/geomag.js?v=23"></script>
+<script src="vendor/tile.js?v=23"></script>
+<script src="js/physics.js?v=23"></script>
+<script src="js/rock.js?v=23"></script>
+<script src="js/future.js?v=23"></script>
+<script src="js/world.js?v=23"></script>
+<script src="js/status.js?v=23"></script>
+<script src="js/buildings.js?v=23"></script>
+<script src="js/render.js?v=23"></script>
+<script src="js/burn.js?v=23"></script>
+<script src="js/selfie.js?v=23"></script>
+<script src="js/track.js?v=23"></script>
+<script src="js/mp4.js?v=23"></script>
+<script src="js/film.js?v=23"></script>
+<script src="js/app.js?v=23"></script>
 </body>
 </html>

@@ -12,7 +12,7 @@
   S.yaw = 0; // a direction fix belongs to one session only
   S.roto = S.roto ? 1 : 0; // older versions also had a map mask here
   // bg: demo | camera | photo. alt: ground height above sea, when known
-  const V = { t: 0, playing: false, started: false, bg: 'demo', az: 0, el: 6, basis: null, sensor: false, list: [], listFor: null, altMe: 0, altGz: 0, tap: 'gz', dirty: true, errs: [] };
+  const V = { t: 0, playing: false, started: false, bg: 'demo', az: 0, el: 6, basis: null, sensor: false, list: [], listFor: null, altMe: 0, altGz: 0, tap: 'gz', dirty: true, uiAt: -1e9, errs: [] };
   addEventListener('error', (e) => V.errs.push(`${e.message} (${(e.filename || '').split('/').pop()}:${e.lineno})`)); addEventListener('unhandledrejection', (e) => V.errs.push(String(e.reason)));
   function load() { try { return JSON.parse(localStorage.getItem('nuclear-eye') || '{}'); } catch { return {}; } }
   function save() { try { localStorage.setItem('nuclear-eye', JSON.stringify(S)); } catch { /* private mode */ } }
@@ -52,7 +52,7 @@
   const meters = (m) => (m < 1000 ? `${m < 10 ? m.toFixed(1) : Math.round(m)} m` : `${(m / 1000).toFixed(m < 1e4 ? 1 : 0)} km`);
   function groundText() {
     const o = [], { sea: w, rocks: k, shield: h } = { sea: R.sea, rocks: R.rocks, shield: R.land?.shield };
-    if (w) o.push(w.run < 1 ? `It hits ${w.name} (${meters(w.deep)} deep here). The wave that reaches the shore is only ${meters(w.run)} high.` : `It hits ${w.name}, ${meters(w.deep)} deep here. A ${meters(w.run)} wave reaches the shore after ${Status.time(w.coastTime)} and runs ${meters(w.reach)} inland. ${w.depth > 0 ? `Where you stand: ${meters(w.depth)} of water after ${Status.time(w.arrive)}.` : 'It does not reach you.'}`);
+    if (w) o.push(w.run < 1 ? `It hits ${w.name} (${meters(w.deep)} deep here). The wave that reaches the shore is only ${meters(w.run)} high.` : `It hits ${w.name}, ${meters(w.deep)} deep here. A ${meters(w.run)} wave reaches the shore after ${Status.time(w.coastTime)} and could run ${meters(w.reach)} inland where the land stays flat. ${w.depth > 0 ? `Where you stand: ${meters(w.depth)} of water after ${Status.time(w.arrive)}.` : `It does not reach you: you stand ${meters(w.coast)} from the shore and ${metersUp()} m above the sea.`}`);
     else if (V.line?.[0]?.w) o.push(`It goes off over ${V.line[0].w.name}, too high to make a wave.`);
     if (h) o.push(`A ridge ${Math.round(h.ridge)} m high stands ${meters(h.away)} from you. It blocks ${Math.round((1 - h.heat) * 100)}% of the heat and ${Math.round((1 - h.blast) * 100)}% of the blast.`);
     if (k && k.thick > 0.0005) o.push(`Rocks from the crater reach you after ${Status.time(k.arrive)}: ${k.size < 0.01 ? 'dust and sand' : `mostly ${k.size < 1 ? Math.round(k.size * 100) + ' cm' : meters(k.size)}, the biggest about ${meters(k.big)}`}. The layer is ${k.thick < 0.01 ? (k.thick * 1000).toFixed(1) + ' mm' : k.thick < 1 ? Math.round(k.thick * 100) + ' cm' : meters(k.thick)} thick.`);
@@ -66,6 +66,26 @@
       if (land < 0 || k.stay) put(Math.min(age, T), k.size, 0, land > 0 ? 0 : k.hot * Math.exp(-age / 25), land > 0 ? k.size * 0.3 : 0);
     } return o.length ? new Float32Array(o) : null;
   }
+  /* ---------- the wave on a small map: where it is now and what it floods ---------- */
+  const Wave = { key: '', d: null, at: 0, base: null };
+  const metersUp = () => Math.round((V.line?.at(-1)?.e ?? 0) - (R.sea?.level || 0) + S.eye);
+  function waveMap(t, now) {
+    const box = $('wave'), w = front() ? null : R.sea, big = w && w.run > 1, c = $('waveCv');
+    if (big) { const key = [S.gz.lat, S.gz.lon, S.me.lat, S.me.lon, w.Dtc].map((x) => x.toFixed(3)).join(); if (key !== Wave.key) { Wave.key = key; Wave.d = null; World.spread(S.gz, S.me, R.d, w).then((d) => { if (key === Wave.key) { Wave.d = d; Wave.base = null; Wave.at = 0; } }).catch((e) => { V.lineErr = String(e.message || e); }); } }
+    const hide = !big || !Wave.d || t <= 0 || t > Math.max(w.arrive, w.coastTime) * 8 + 3600 || !$('sheet').hidden; if (box.hidden !== hide) box.hidden = hide;
+    if (big && V.playing && t > w.coastTime && V.waveSaid !== Wave.key && V.waveT <= w.coastTime) { V.waveSaid = Wave.key; if (w.depth <= 0) toast(`The wave just hit the beach, ${meters(w.run)} high. You stand ${meters(w.coast)} from the sea and ${metersUp()} m above it, so it does not reach you.`, 9000); else if (w.coast > 300) toast(`The wave just hit the beach, ${meters(w.run)} high. It is ${meters(w.coast)} away from you.`, 6000); } V.waveT = t; if (t <= 0) V.waveSaid = '';
+    if (hide || now - Wave.at < 120) return; Wave.at = now; const d = Wave.d, n = d.n, g = c.getContext('2d'); if (c.width !== n * 2) c.width = c.height = n * 2;
+    if (!Wave.base) { const im = (Wave.base = new Uint8ClampedArray(n * n * 4)); for (let i = 0; i < n * n; i++) { const o = i * 4, sl = clamp(0.5 + (d.e[i] - d.e[Math.max(0, i - n - 1)]) * 9 / d.cell, 0, 1), k = d.wet[i] ? clamp(Math.sqrt(d.depth[i] / 2500), 0, 1) : 0, a = d.wet[i] ? [44 - 30 * k, 92 - 54 * k, 120 - 50 * k] : [120 + 70 * sl, 112 + 66 * sl, 88 + 54 * sl]; im[o] = a[0]; im[o + 1] = a[1]; im[o + 2] = a[2]; im[o + 3] = 255; } Wave.cv = Selfie.make(n, n); }
+    const im = new ImageData(new Uint8ClampedArray(Wave.base), n, n), p = im.data, wid = Math.max(w.coastTime / 14, d.cell / 40);
+    for (let i = 0; i < n * n; i++) { const s = t - d.T[i]; if (!(s >= 0)) continue; const o = i * 4; if (d.wet[i]) { const q = s / wid, a = Math.exp(-q * 0.55) * (0.5 + 0.5 * Math.cos(q * 5)); p[o] += (235 - p[o]) * a; p[o + 1] += (245 - p[o + 1]) * a; p[o + 2] += (250 - p[o + 2]) * a; } else { const a = s < wid * 0.5 ? 1 : 0.82; p[o] += ((s < wid * 0.5 ? 255 : 20) - p[o]) * a; p[o + 1] += ((s < wid * 0.5 ? 255 : 150) - p[o + 1]) * a; p[o + 2] += ((s < wid * 0.5 ? 255 : 215) - p[o + 2]) * a; } }
+    Wave.cv.getContext('2d').putImageData(im, 0, 0); g.imageSmoothingEnabled = true; g.drawImage(Wave.cv, 0, 0, n * 2, n * 2);
+    for (const [i, col] of [[d.gz, '#ff5a1f'], [d.me, '#0b0b0b']]) if (i >= 0) { g.beginPath(); g.arc((i % n + 0.5) * 2, ((i / n | 0) + 0.5) * 2, 8, 0, 7); g.fillStyle = col; g.fill(); g.lineWidth = 3; g.strokeStyle = '#fff'; g.stroke(); }
+    set('waveText', t < w.coastTime ? `Wave: ${Status.time(w.coastTime - t)} to the shore` : w.depth > 0 && t < w.arrive ? `${Status.time(w.arrive - t)} until it reaches you` : w.depth > 0 ? 'The wave is here' : 'It flooded the blue part, not you');
+  }
+  $('wave').onclick = () => $('wave').classList.toggle('big');
+  $('beach').onclick = () => { // move to the shore that the wave hits first
+    const w = R.sea; if (w?.shore == null) return; const k = Math.min(0.995, w.shore + 120 / R.d); S.me = { lat: S.gz.lat + (S.me.lat - S.gz.lat) * k, lon: S.gz.lon + (S.me.lon - S.gz.lon) * k }; V.manual = true; V.tap = 'gz'; V.t = 0; V.playing = false; moved(); solve(); sync(); shut(); toast('You now stand on the beach. Turn to the hit and press the big button. To come back: Map > Use my GPS position.', 9000);
+  };
   function surge(t, day) { // the wave on its way through the streets
     const w = R.sea; if (!w || w.depth <= 0 || t < w.arrive - 240 || t > w.arrive + 5400) return null; const f = (w.arrive - t) * Math.max(3, 0.7 * Math.sqrt(9.81 * Math.max(w.run, 1))); if (f > Math.max(w.coast * 1.02, 400)) return null;
     const k = clamp(f / Math.max(w.coast, 1), 0, 1), dep = f > 0 ? P.lerp(w.depth, Math.max(w.run - w.ground * 0.5, w.depth), k) : w.depth * clamp(1 - (t - w.arrive - 900) / 4500, 0, 1), a = R.az * D, n = Sha.view && V.bg !== 'demo' ? { ...(V.sensor && V.bg === 'camera' ? turnZ(Sha.view, (V.rot || 0) - Sha.view.rot) : view()), t: lens(true), cv: Sha.near } : null;
@@ -296,8 +316,9 @@
   Night.cv.width = Night.cv.height = Night.tmp.width = Night.tmp.height = 256;
   function layOver(g, old, a, b, alpha) { // draws the square picture old, seen in direction a, where it belongs in direction b
     const S2 = g.canvas.width, tr = turnZ(a, (V.rot || 0) - a.rot), at = (u, v) => { const d = [0, 1, 2].map((i) => tr.z[i] + tr.x[i] * u * a.t[0] + tr.y[i] * v * a.t[1]), f = Math.max(dot(d, b.z), 0.1); return [(dot(d, b.x) / f / b.t[0] * 0.5 + 0.5) * S2, (0.5 - dot(d, b.y) / f / b.t[1] * 0.5) * S2]; };
-    const o = at(0, 0), x = at(0.5, 0), y = at(0, -0.5), q = S2 / 4, m = [(x[0] - o[0]) / q, (x[1] - o[1]) / q, (y[0] - o[0]) / q, (y[1] - o[1]) / q];
-    g.save(); g.globalAlpha = alpha; g.setTransform(...m, o[0] - (m[0] + m[2]) * S2 / 2, o[1] - (m[1] + m[3]) * S2 / 2); g.drawImage(old, 0, 0, S2, S2); g.restore();
+    const f0 = Math.max(dot(tr.z, b.z), 0.1), cu = clamp(dot(b.z, tr.x) / f0 / a.t[0] / 2, -0.8, 0.8), cv0 = clamp(dot(b.z, tr.y) / f0 / a.t[1] / 2, -0.8, 0.8); // fits best halfway between both directions
+    const o = at(cu, cv0), x = at(cu + 0.25, cv0), y = at(cu, cv0 - 0.25), q = S2 / 8, px = (cu * 0.5 + 0.5) * S2, py = (0.5 - cv0 * 0.5) * S2, m = [(x[0] - o[0]) / q, (x[1] - o[1]) / q, (y[0] - o[0]) / q, (y[1] - o[1]) / q];
+    g.save(); g.globalAlpha = alpha; g.setTransform(...m, o[0] - m[0] * px - m[2] * py, o[1] - m[1] * px - m[3] * py); g.drawImage(old, 0, 0, S2, S2); g.restore();
   }
   function nightWatch(cam, now) {
     if (V.bg !== 'camera' || !video.videoWidth) { Night.dark = false; Night.n = 0; Night.view = null; return; }
@@ -319,12 +340,12 @@
       if (Object.keys(a).length) { await tr.applyConstraints({ advanced: [a] }); Night.lens = Object.entries(a).map((e) => e.join(' ')).join(', '); }
     } catch (e) { Night.lens = String(e.name || e); }
   }
-  const Sky = { state: 'off', cv: document.createElement('canvas'), view: null, busy: false, ms: 0, id: 0 };
+  const Sky = { keys: [], state: 'off', cv: document.createElement('canvas'), view: null, busy: false, ms: 0, id: 0 };
   function skyStart() {
     if (Sky.state !== 'off') return;
     Sky.state = 'loading';
     try {
-      Sky.w = new Worker('sky/worker.js?v=18');
+      Sky.w = new Worker('sky/worker.js?v=23');
       Sky.w.onerror = (e) => { Sky.state = 'failed'; Sky.err = e.message || 'worker'; };
       Sky.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sky.state = 'ready'; return; }
@@ -340,17 +361,31 @@
     { {
         const im = new ImageData(d.S, d.S); for (let i = 0; i < d.mask.length; i++) { im.data[i * 4] = im.data[i * 4 + 1] = im.data[i * 4 + 2] = d.mask[i]; im.data[i * 4 + 3] = 255; }
         const c = Sky.spare && Sky.spare.width === d.S ? Sky.spare : Selfie.make(d.S, d.S), g = c.getContext('2d', { willReadFrequently: true }); g.putImageData(im, 0, 0);
+        const pinned = V.sensor && V.bg === 'camera', sp = Eye.resets + '|' + S.fov; if (Sky.place !== sp || !pinned) { Sky.keys = []; Sky.place = sp; }
         const near = Sky.view && Sky.epoch === Eye.resets && (V.bg === 'photo' ? 0 : dot(turnZ(Sky.view, (V.rot || 0) - Sky.view.rot).z, sent.z)); // the last answers count too, turned to fit
         if (near > 0.95) layOver(g, Sky.cv, Sky.view, sent, d.far ? 0.3 : 0.45);
-        Sky.spare = Sky.cv; Sky.cv = c; Sky.epoch = Eye.resets; Sky.view = { ...sent, n: 9 }; Sky.from = d.far ? 'distance' : 'sky model'; Sky.ms = d.ms; Sky.fails = 0; Sky.stamp = (Sky.stamp || 0) + 1;
+        if (pinned) { const rot = V.rot || 0, twin = Sky.keys.findIndex((k) => dot(turnZ(k.view, rot - k.view.rot).z, sent.z) > 0.9962); if (twin >= 0) Sky.keys.splice(twin, 1); Sky.keys.push({ cv: c, view: { ...sent }, at: performance.now() }); if (Sky.keys.length > 24) Sky.keys.shift(); Sky.spare = null; } else Sky.spare = Sky.cv;
+        Sky.cv = c; Sky.epoch = Eye.resets; Sky.view = { ...sent, n: 9 }; Sky.from = d.far ? 'distance' : 'sky model'; Sky.ms = d.ms; Sky.fails = 0; Sky.stamp = (Sky.stamp || 0) + 1;
     } }
   }
   // looked this way often enough: the memory holds it, and the phone can rest
-  const settled = (cam, W) => { if (W.epoch !== Eye.at + '|' + Eye.resets) { W.epoch = Eye.at + '|' + Eye.resets; W.seen = []; } const c = W.seen.find((k) => dot(k.z, cam.z) > 0.997); if (c) return c.n++ > 7; W.seen.push({ z: cam.z, n: 0 }); return false; };
-  const skyReset = () => { shaReset(); Sky.view = Sky.sent = null; Sky.id++; Sky.busy = false; Sky.photoDone = false; };
+  const settled = (cam, W) => { if (W.epoch !== Eye.at + '|' + Eye.resets) { W.epoch = Eye.at + '|' + Eye.resets; W.seen = []; } const c = W.seen.find((k) => dot(k.z, cam.z) > 0.997); if (c) return c.n++ > 2; W.seen.push({ z: cam.z, n: 0 }); return false; };
+  const Mix = { cv: Selfie.make(256, 256) };
+  /* The scene, frozen and pinned in space: the sky of every direction looked at so far, turned to where the phone looks now, and the people on top. */
+  function pinned(c) {
+    const g = Mix.cv.getContext('2d'), f = { rot: V.rot || 0, x: c.x, y: c.y, z: c.z, t: lens(true) }, L = Sky.keys.map((k) => [dot(turnZ(k.view, f.rot - k.view.rot).z, f.z), k]).filter((k) => k[0] > 0.72).sort((a, b) => b[0] - a[0]).slice(0, 4).reverse();
+    g.globalCompositeOperation = 'source-over'; g.fillStyle = front() && Me.open === false ? '#ff0' : '#000'; g.fillRect(0, 0, 256, 256); if (!(front() && Me.open === false)) { if (!L.length) layOver(g, Sky.cv, Sky.view, f, 1); for (const [, k] of L) layOver(g, k.cv, k.view, f, 1); }
+    return { cv: Mix.cv, view: f, g };
+  }
+  // does this direction need another look? Known ones are only checked now and then, in case a tram drives in
+  function wanted(cam, now) {
+    if (!(V.sensor && V.bg === 'camera')) return true; const rot = V.rot || 0; let best = 0, k0 = null; for (const k of Sky.keys) { const d = dot(turnZ(k.view, rot - k.view.rot).z, cam.z); if (d > best) { best = d; k0 = k; } }
+    return !k0 || best < 0.9945 || now - k0.at > (Film.on || V.t !== 0 ? 4000 : 2000);
+  }
+  const skyReset = () => { Sky.keys = []; Me.open = undefined; shaReset(); Sky.view = Sky.sent = null; Sky.id++; Sky.busy = false; Sky.photoDone = false; };
   function skyFeed(cam, now) {
     if (lateNow() && Sha.state !== 'failed') return; // night: see shaFeed
-    if (Sky.state !== 'ready' || Sky.busy || now - (Sky.last || 0) < Math.max(V.held && settled(cam, Sky) ? 900 : 150, Sky.ms * 0.4)) return;
+    if (Sky.state !== 'ready' || Sky.busy || now - (Sky.last || 0) < Math.max(150, Sky.ms * 0.5) || !wanted(cam, now)) return;
     const src = V.bg === 'camera' ? video : V.photo, w = src?.videoWidth || src?.width, h = src?.videoHeight || src?.height;
     if (!w || (V.bg === 'photo' && Sky.photoDone)) return;
     if (V.bg === 'camera' && V.sensor && V.speed > 25 && Sky.view && now - Sky.last < 1500) return; // smeared picture: keep turning the last good mask
@@ -366,7 +401,7 @@
     if (Sha.state !== 'off') return;
     Sha.state = 'loading';
     try {
-      Sha.w = new Worker('sky/shadow.js?v=22');
+      Sha.w = new Worker('sky/shadow.js?v=23');
       Sha.w.onerror = (e) => { Sha.state = 'failed'; Sha.err = e.message || 'worker'; };
       Sha.w.onmessage = ({ data: d }) => {
         if (d.ready) { Sha.state = 'ready'; return; }
@@ -387,7 +422,7 @@
   function shaFeed(cam, now) {
     const key = [S.W, S.hob, Math.round(R.az * 4), Math.round(R.d / 50)].join();
     if (Sha.key !== key) { Sha.key = key; Sha.photoDone = false; }
-    if (Sha.state !== 'ready' || Sha.busy || now - (Sha.last || 0) < Math.max(V.held && settled(cam, Sha) ? 4000 : 350, Sha.ms * 1.3)) return;
+    if (Sha.state !== 'ready' || Sha.busy || now - (Sha.last || 0) < Math.max((V.held || front()) && settled(cam, Sha) ? 5000 : 350, Sha.ms * 1.5)) return;
     const src = V.bg === 'camera' ? video : V.photo, w = src?.videoWidth || src?.width, h = src?.videoHeight || src?.height;
     if (!w || (V.bg === 'photo' && Sha.photoDone && dot(cam.z, Sha.sent?.z || cam.z) > 0.9999)) return;
     if (V.bg === 'camera' && V.sensor && V.speed > 25 && Sha.view && now - Sha.last < 2500) return;
@@ -399,46 +434,28 @@
   }
 
   /* ---------- selfie: bomb behind you, and your pose printed on the wall by the flash ---------- */
-  const Seg = Selfie.Seg, Me = { cv: Selfie.make(256, 256), view: null, last: 0, phase: 0 };
-  function selfMask(now) { // sky from the roto, the person on top in pure green. Indoors, without any sky, the explosion simply replaces the room
-    Seg.start();
-    if (Seg.state === 'ready' && !Seg.busy && now - Me.last > (front() ? Math.max(60, Seg.ms * 0.8) : Me.alone > 3 ? 2000 : Math.max(220, Seg.ms * 4))) {
-      Me.last = now; const c = flip(view()), who = V.self, at = { rot: V.rot || 0, x: c.x, y: c.y, z: c.z };
-      Seg.cut(video).then((p) => {
-        if (!p || V.self !== who || V.bg !== 'camera' || !Sky.view) return;
-        const g = Me.cv.getContext('2d', { willReadFrequently: true });
-        if (Sky.stamp !== Me.sky) { Me.sky = Sky.stamp; const d = Sky.cv.getContext('2d').getImageData(0, 0, Sky.cv.width, Sky.cv.height).data; let n = 0; for (let i = 0; i < d.length; i += 4) n += d[i] > 128; Me.open = n / (d.length / 4) > 0.04; }
-        if (Me.open || !front()) g.drawImage(Sky.cv, 0, 0, 256, 256); else { g.fillStyle = '#ff0'; g.fillRect(0, 0, 256, 256); }
-        const q = p.getContext('2d'); if (!front()) { const d = q.getImageData(0, 0, 256, 256).data; let n = 0; for (let i = 3; i < d.length; i += 64) n += d[i] > 150; Me.alone = n > 60 ? 0 : (Me.alone || 0) + 1; if (Me.alone) { Me.view = null; return; } } q.globalCompositeOperation = 'source-in'; q.fillStyle = '#0f0'; q.fillRect(0, 0, 256, 256); g.drawImage(p, 0, 0); Me.view = at;
-      });
+  const Seg = Selfie.Seg, Me = { view: null, last: 0, phase: 0 };
+  function selfMask(now, c) { // adds the people to the pinned scene, in pure green
+    Seg.start(); const m = pinned(c), self = front();
+    if (self && Sky.stamp !== Me.sky) { Me.sky = Sky.stamp; const q = (Me.small ??= Selfie.make(16, 16)).getContext('2d', { willReadFrequently: true }); q.drawImage(Sky.cv, 0, 0, 16, 16); const d = q.getImageData(0, 0, 16, 16).data; let n = 0; for (let i = 0; i < 1024; i += 4) n += d[i]; Me.open = n / 65280 > 0.04; } // indoors, without any sky, the explosion simply replaces the room
+    if (Seg.state === 'ready' && !Seg.busy && now - Me.last > (self ? Math.max(90, Seg.ms * 1.6) : Me.alone > 3 ? 2500 : Math.max(250, Seg.ms * 5))) {
+      Me.last = now; const who = V.self, at = m.view;
+      Seg.cut(video).then((p) => { if (!p || V.self !== who || V.bg !== 'camera') return; Me.alone = Seg.share > 0.015 ? 0 : (Me.alone || 0) + 1; Me.view = Me.alone && !self ? null : at; Me.cut = p; });
     }
-    return Me.view && { cv: Me.cv, view: Me.view };
-  }
-  function framed(src, w, h) { // the camera picture as the screen shows it: cropped and mirrored
-    const c = Selfie.make(w, h), g = c.getContext('2d', { willReadFrequently: true }), sw = src.videoWidth || src.width, sh = src.videoHeight || src.height, vw = video.videoWidth, vh = video.videoHeight, k = Math.max(w / vw, h / vh);
-    g.translate(w, 0); g.scale(-1, 1); g.imageSmoothingQuality = 'high'; g.drawImage(src, 0, 0, sw, sh, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k); return c;
+    // whoever holds the phone moves with it, other people stay in their place
+    if (Me.view && Me.cut) { if (self) m.g.drawImage(Me.cut, 0, 0, 256, 256); else layOver(m.g, Me.cut, Me.view, m.view, 1); }
+    return m;
   }
   const behindMe = () => { const off = norm(R.az - 13 - lookAz()); if (V.sensor) { S.yaw = norm(S.yaw + off); F.lock = true; hist.length = 0; aim(); } else { V.az = norm(V.az + off); V.el = 4; V.follow = false; } };
   function selfieStep(now) {
     const n = $('count3'), left = V.self && V.playing && V.t < 0 ? Math.ceil(-V.t) : 0; if (n.hidden === !!left) n.hidden = !left; if (left) set('count3', left > 99 ? '' : left);
     if (!front()) { Me.phase = 0; return; }
     if (V.t <= 0) { Me.phase = V.playing ? 1 : 0; return; }
-    if (Me.phase === 1) { // the flash: keep this pose
-      Me.phase = 2; Me.at = now; behindMe(); Me.poster = Me.shot = null;
-      const w = 900, h = Math.round((w * stage.clientHeight) / stage.clientWidth), full = Selfie.make(video.videoWidth, video.videoHeight); full.getContext('2d').drawImage(video, 0, 0);
-      const pose = framed(full, w, h), text = `${S.W >= 1000 ? +(S.W / 1000).toFixed(2) + ' Mt' : +S.W.toFixed(1) + ' kt'}, ${km(R.d)}. ${new Date().toLocaleDateString('en-GB')}`;
-      (async () => { let cut = null; for (let i = 0; i < 40 && !cut && Seg.state !== 'failed'; i++) { cut = await Seg.cut(full); if (!cut) await new Promise((r) => setTimeout(r, 60)); } // the same picture, so pose and cutout match
-        if (cut) Me.poster = Selfie.print(pose, framed(cut, w, h), text); else toast('You could not be cut out of the picture this time. Try again with more light.'); })().catch((e) => { V.errs.push(String(e)); });
+    if (Me.phase === 2 && now - Me.at > 7600) Me.phase = 3;
+    if (Me.phase === 1) { // the flash: the bomb takes its place behind the person
+      Me.phase = 2; Me.at = now; behindMe();
     }
   }
-  function selfieSnap(now, tn) { // right after drawing, while the pictures are still in memory
-    if (Me.phase === 2 && now - Me.at > 7000 && front()) {
-      Me.phase = 3; const w = stage.clientWidth * 2, h = stage.clientHeight * 2, c = framed(video, w, h), g = c.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0);
-      if (!$('burn').hidden) g.drawImage($('burn'), 0, 0, w, h); if (gpu) g.drawImage($('gl'), 0, 0, w, h); Me.shot = c;
-    }
-    if (Me.phase === 3 && Me.poster && now - Me.at > 7600) { Me.phase = 4; showPrint('poster'); }
-  }
-  function showPrint(which) { const src = Me[which]; if (!src) return; $('printVid').hidden = true; $('printVid').pause(); $('printCv').hidden = false; document.querySelectorAll('[data-print]').forEach((b) => (b.hidden = false)); Me.which = which; const c = $('printCv'); c.width = src.width; c.height = src.height; c.getContext('2d').drawImage(src, 0, 0); $('print').hidden = false; for (const b of document.querySelectorAll('[data-print]')) b.setAttribute('aria-pressed', b.dataset.print === which); }
 
   /* ---------- drawing one frame ---------- */
   let gpu = null, gpuErr = '';
@@ -450,10 +467,12 @@
   function frame(now) {
     requestAnimationFrame(frame);
     if (!stage.clientWidth || !stage.clientHeight) { last = now; return; }
-    try { drawFrame(now); } catch (e) { const m = String(e); if (V.errs[V.errs.length - 1] !== m) { V.errs.push(m); console.error(e); } }
+    if (V.bg === 'camera') { if (V.shotAt && now - V.shotAt < 300 && V.shotAt === V.drawn && now - last < 48 || now - last < 26) return; V.drawn = V.shotAt; } else if (now - last < 15) return; // one drawing for each camera picture, not for each blink of a 120 Hz screen
+    const js = performance.now();
+    try { drawFrame(now); const ms = performance.now() - js; V.js = V.js ? V.js * 0.95 + ms * 0.05 : ms; if (V.playing && V.t > 0) { const m = (V.meter ??= { n: 0, s: 0, worst: 0 }); if (V.t < V.meterT) Object.assign(m, { n: 0, s: 0, worst: 0 }); else if (V.gap < 2) { m.n++; m.s += V.gap; m.worst = Math.max(m.worst, V.gap); } V.meterT = V.t; } } catch (e) { const m = String(e); if (V.errs[V.errs.length - 1] !== m) { V.errs.push(m); console.error(e); } }
   }
   function drawFrame(now) {
-    const real = (now - last) / 1000, dt = Math.min(0.25, real); last = now; // real: true time passed, however slow the phone draws
+    const real = V.gap = (now - last) / 1000, dt = Math.min(0.25, real); last = now; // real: true time passed, however slow the phone draws
     V.dtAvg = V.dtAvg ? V.dtAvg * 0.95 + dt * 0.05 : dt;
     if (V.dirty) { solve(); if (!$('sheet').hidden) sync(document.activeElement?.id); }
     if (now - sunAt > 20000) { sun = sunPos(); sunAt = now; }
@@ -461,7 +480,8 @@
       const v = $('speed').value;
       if (V.t < 0 && V.fly && V.t > -V.fly.fall && +v < 1) V.t = V.t + real * +v >= 0 ? 1e-4 : V.t + real * +v; // slow motion shows the fall too
       else if (V.t <= 0) V.t = V.t + real >= 0 ? 1e-4 : V.t + real; // the countdown always runs in real time
-      else if (v === 'sweep') V.t = tAt(Math.min(1, xAt(V.t) + dt / 40));
+      else if (v === 'sweep' && R.sea?.depth > 0 && V.t > R.sea.arrive - 40 && V.t < R.sea.arrive + 15) V.t += real * 4; // the moment itself, slow enough to see
+      else if (v === 'sweep') V.t = tAt(Math.min(1, xAt(V.t) + dt / (R.sea?.run > 1 && V.t > R.sea.coastTime * 0.25 && V.t < R.sea.arrive * 1.6 ? 130 : 40))); // slower while the wave is on its way
       else V.t += real * +v * (+v === 1 && Me.phase === 2 && now - Me.at > 1800 ? 5 : 1); // nobody holds a face for half a minute: the selfie gets its mushroom sooner
       if (V.t >= 14 * 86400) { V.t = 14 * 86400; V.playing = false; }
       V.uiDirty = true;
@@ -488,24 +508,23 @@
     if (need && V.bg !== 'demo' && Sky.view) {
       mask = Sky.cv; const live2 = V.sensor && V.bg === 'camera'; // without sensors the picture and the mask stay together
       const f = lens(true); mv = live2 ? { ...turnZ(Sky.view, (V.rot || 0) - Sky.view.rot), t: f } : { x: cam.x, y: cam.y, z: cam.z, t: f };
-      if (front()) { const c = selfMask(now); if (c) { mask = c.cv; mv = { ...(live2 ? turnZ(c.view, (V.rot || 0) - c.view.rot) : flip(cam)), t: f }; } }
-      else if (V.bg === 'camera' && S.world && t !== 0) { const c = selfMask(now); if (c) { mask = c.cv; mv = { ...(live2 ? turnZ(c.view, (V.rot || 0) - c.view.rot) : cam), t: f }; } } // people close to the camera stay unharmed
+      if (live2 || front()) { const c = front() || S.world && t !== 0 ? selfMask(now, flip(cam)) : pinned(flip(cam)); mask = c.cv; mv = c.view; } // people close to the camera stay unharmed
       else if (!live2) mv = { ...flip(cam), t: f };
     } else if (need && now - maskAt > (V.bg === 'camera' ? 110 : 0)) { makeMask(cam, tn, t); maskAt = now; }
     // scorched surroundings
     const sp = $('speed').value; V.anim = (V.anim || 0) + (V.playing ? dt * Math.min(1, sp === 'sweep' ? 1 : +sp) : 0);
     if (burn && burn.lost()) { burn = null; burnErr = 'graphics were reset'; }
     let shadow = null;
-    if ((burn && S.world || need && lateNow()) && V.bg !== 'demo' && (V.bg !== 'camera' || video.videoWidth)) {
+    if ((burn && S.world && !front() || need && lateNow()) && V.bg !== 'demo' && (V.bg !== 'camera' || video.videoWidth)) {
       if (Sky.state !== 'loading' || t > 0 || lateNow()) shaStart(); // after the roto, so that the two do not fight over the line
       if (lateNow() || t > -3 && (t !== 0 || V.bg === 'photo')) shaFeed(flip(cam), now);
       if (Sha.view) { const live2 = V.sensor && V.bg === 'camera', q = live2 ? turnZ(Sha.view, (V.rot || 0) - Sha.view.rot) : flip(cam); shadow = { x: q.x, y: q.y, z: q.z, t: lens(true), cv: Sha.cv, stamp: Sha.stamp }; }
     }
-    const bs = burn && S.world && Burn.strength(P, R, t, S.world === 2), bc = $('burn');
+    const bs0 = burn && S.world && Burn.strength(P, R, t, S.world === 2), bs = bs0 && Math.max(...bs0.k1, ...bs0.k2) > 0.015 ? bs0 : null, bc = $('burn');
     if (bs && (V.bg !== 'camera' || video.videoWidth)) {
       const f = lens(true), camera = V.bg === 'camera';
-      V.burnW = clamp((V.burnW || 900) * (V.dtAvg > 0.05 ? 0.985 : V.dtAvg < 0.03 ? 1.005 : 1), 420, 1080); // lighter picture on weaker phones
-      burn.draw({ src: camera ? video : scene, uvk: camera ? [(front() ? -1 : 1) * tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, night: V.held && Night.dark && Night.view ? Night : null, map: !!V.held, steady: Eye.on && (V.speed || 0) < 20 && (!Night.dark || Night.n > 6), skyStamp: Sky.view && (mask === Sky.cv || mask === Me.cv) ? Sky.stamp || 0 : 0, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
+      V.burnW = clamp((V.burnW || 900) * (V.dtAvg > 0.046 ? 0.985 : V.dtAvg < 0.036 ? 1.004 : 1), 420, 1080); // lighter picture on weaker phones
+      burn.draw({ src: camera ? video : scene, uvk: camera ? [(front() ? -1 : 1) * tn[0] / f[0], tn[1] / f[1]] : [1, 1], tn, X: cam.x, Y: cam.y, Z: cam.z, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, time: V.anim, night: V.held && Night.dark && Night.view ? Night : null, map: !!V.held, steady: Eye.on && (V.speed || 0) < 20 && (!Night.dark || Night.n > 6), skyStamp: Sky.view && (mask === Sky.cv || mask === Mix.cv) ? Sky.stamp || 0 : 0, maxW: Math.round(V.burnW / 30) * 30, shadow, ...bs });
       if (bc.hidden) bc.hidden = false;
     } else if (!bc.hidden) bc.hidden = true;
     if (gpu) {
@@ -516,7 +535,7 @@
       if (V.moon && t < 25) { const m = Future.moon(t < 0 ? 1 + t / 60 : 1), a = R.az * D, e = P.lerp(38, 55, clamp(1 + t / 60, 0, 1)) * D; fly = { mo: [Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e), Math.min(m.a, 1.57)], mc: [m.crack, clamp((sun.el + 6) / 16, 0, 1), t > 0 ? 0 : 1, now / 1000], sharp: t <= 0 }; }
       const dayNow = clamp((sun.el + 6) / 16, 0, 1), water = live && !front() ? surge(t, dayNow) : null, rocksNow = live ? stones(t) : null;
       gpu.draw((live && c.fade > 0.01) || fall || water || V.moon && t <= 0 ? {
-        sea: water, rocks: rocksNow,
+        sea: water, rocks: rocksNow, plates: t > 1.2 && !V.moon && c.fade > 0.01, still: !V.playing, key: V.playing ? 0 : [t, S.W, S.hob, R.d, V.film > 0.5].join(),
         ...fly,
         cam: R.cam, X: cam.x, Y: cam.y, Z: cam.z, tn,
         cap: [Math.max(c.R, 1) / 1000, Math.max(c.H, 1) / 1000, c.z / 1000], stem: [c.stemR / 1000, c.stemTop / 1000, c.k > 0.004 ? c.stemStrength : 0, dust],
@@ -525,11 +544,11 @@
         film: fall ? 1 : V.film, floorZ: need && V.bg !== 'demo' ? (-R.d / 1000) * 0.045 : 0, mX: mv.x, mY: mv.y, mZ: mv.z, mT: mv.t, mask: need ? mask : null, roto: 1 - engulf,
       } : null, dt);
     }
-    selfieSnap(now, tn); filmFrame(now, st);
+    waveMap(t, now); filmFrame(now, st);
     if (st.hit && !wasHit && V.playing && R.psi > 0.08) boom();
     wasHit = st.hit;
     if (V.rock?.quake > 3 && live) { const at = R.d / 5000, felt = V.rock.quake - (R.d < 60000 ? 0.0238 * R.d / 1000 : 0.0048 * R.d / 1000 + 1.1644); if (t > at && !V.shook && V.playing) { V.shook = true; if (felt > 3 && S.snd) { V.shakes = (V.shakes || 0) + 1; stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake'); navigator.vibrate?.([80, 40, 80, 40, 200]); toast(`Earthquake, magnitude ${V.rock.quake.toFixed(1)}. The ground was faster than the air.`, 5000); } } } if (R.rocks?.big > 0.2 && V.playing && t > R.rocks.arrive && t < R.rocks.arrive + 5 && !V.hail) { V.hail = true; if (S.snd) { V.shakes = (V.shakes || 0) + 1; stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake'); navigator.vibrate?.([200, 80, 120, 60, 300, 90, 150]); } } if (t <= 0) V.hail = false; if (t <= 0) V.shook = false;
-    if (V.uiDirty || now - V.uiAt > 160) { ui(st, cam, tn); V.uiAt = now; V.uiDirty = false; }
+    if (V.uiDirty && now - V.uiAt > (V.playing && (front() || !S.labels) ? 110 : 30) || now - V.uiAt > 160) { ui(st, cam, tn); V.uiAt = now; V.uiDirty = false; }
   }
   let audio;
   /* ---------- full screen and recording ---------- */
@@ -538,13 +557,12 @@
   function filmFrame(now, st) {
     const b = $('rec'), run = Film.on ? Math.floor((now - Film.at) / 1000) : 0; if (b.dataset.on !== String(Film.on)) { b.dataset.on = Film.on; b.setAttribute('aria-label', Film.on ? 'Stop recording' : 'Record video'); } set('recTime', Film.on ? `${Math.floor(run / 60)}:${String(run % 60).padStart(2, '0')}` : '');
     if (!Film.on) return; if (run >= 180) { filmStop(); return; }
-    const pr = !$('print').hidden && $('printVid').hidden, camera = V.bg === 'camera';
-    if (pr && V.printAt === undefined) V.printAt = now; if (!pr) V.printAt = undefined;
+    const camera = V.bg === 'camera';
     if (stage.classList.contains('shake') && V.shakeEl !== V.shakes) { V.shakeEl = V.shakes; V.shakeEnd = now + 1260; }
     Film.frame({ base: (g, w, h) => {
         if (camera && $('burn').hidden) { const vw = video.videoWidth, vh = video.videoHeight; if (!vw) return; const k = Math.max(w / vw, h / vh); g.save(); if (front()) { g.translate(w, 0); g.scale(-1, 1); } g.drawImage(video, (w - vw * k) / 2, (h - vh * k) / 2, vw * k, vh * k); g.restore(); }
         else if (!camera && $('burn').hidden && scene.width) g.drawImage(scene, 0, 0, w, h);
-      }, layers: [...($('burn').hidden || !$('burn').width ? [] : [$('burn')]), ...(gpu ? [$('gl')] : [])], shake: now < (V.shakeEnd || 0), count: !$('count3').hidden && $('count3').textContent, print: pr && { cv: $('printCv'), white: clamp(1 - (now - V.printAt) / 1400, 0, 1) },
+      }, inset: $('wave').hidden ? null : { cv: $('waveCv'), x: $('wave').offsetLeft / stage.clientWidth, y: $('wave').offsetTop / stage.clientHeight, s: $('wave').offsetWidth / stage.clientWidth }, layers: [...($('burn').hidden || !$('burn').width ? [] : [$('burn')]), ...(gpu && !gpu.empty ? [$('gl')] : [])], shake: now < (V.shakeEnd || 0), count: !$('count3').hidden && $('count3').textContent,
       head: S.words && V.t !== 0 && !(V.t < 0 && !V.fly) && $('head').textContent, sub: $('sub').textContent, level: st.level });
   }
   async function filmStart() {
@@ -556,7 +574,7 @@
   }
   async function filmStop() {
     const blob = await Film.stop(); V.awake?.release?.(); V.awake = null; layout(); if (!blob) { toast(`Nothing was recorded. ${Film.err}`, 8000); return; }
-    const v = $('printVid'); if (v.src) URL.revokeObjectURL(v.src); v.src = URL.createObjectURL(blob); Me.which = 'video'; v.hidden = false; $('printCv').hidden = true; $('print').hidden = false; document.querySelectorAll('[data-print]').forEach((b) => (b.hidden = true)); v.play().catch(() => {}); V.playing = false;
+    const v = $('printVid'); if (v.src) URL.revokeObjectURL(v.src); v.src = URL.createObjectURL(blob); v.hidden = false; $('print').hidden = false; v.play().catch(() => {}); V.playing = false;
   }
   function boom() {
     if (!S.snd) return;
@@ -637,8 +655,8 @@
   }
   function marks() {
     const x = (t) => xAt(t) * 100, box = $('marks'); box.textContent = '';
-    const ev = [[P.tMax(S.W), 'Heat'], [R.arrive, 'Blast'], ...(R.fo.rate > 1e-3 ? [[R.fo.arrive, 'Fallout']] : []), ...(R.sea?.run > 1 && R.sea.depth > 0 ? [[R.sea.arrive, 'Wave']] : []), ...(R.rocks?.size > 0.01 ? [[R.rocks.arrive, 'Rocks']] : [])].filter((e) => e[0] < 14 * 86400);
-    ev.forEach(([t, n], i) => { const s = document.createElement('span'); s.textContent = n; s.style.left = x(t) + '%'; if (i === 0) s.className = 'r'; box.append(s); });
+    const ev = [[P.tMax(S.W), 'Heat'], [R.arrive, 'Blast'], ...(R.fo.rate > 1e-3 ? [[R.fo.arrive, 'Fallout']] : []), ...(R.sea?.run > 1 ? [[R.sea.depth > 0 ? R.sea.arrive : R.sea.coastTime, 'Wave']] : []), ...(R.rocks?.size > 0.01 ? [[R.rocks.arrive, 'Rocks']] : [])].filter((e) => e[0] < 14 * 86400);
+    ev.forEach(([t, n], i) => { const s = document.createElement('span'); s.textContent = n; s.style.left = x(t) + '%'; if (i === 0 || ev[i + 1] && x(ev[i + 1][0]) - x(t) < 14 && x(ev[i + 1][0]) >= x(t) && x(t) - x(ev[i - 1][0]) > 14) s.className = 'r'; box.append(s); });
   }
 
   /* ---------- controls ---------- */
@@ -734,7 +752,7 @@
     document.querySelectorAll('[data-bg]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.bg === (front() ? 'selfie' : V.bg)));
     const tb = $('ranges').tBodies[0]; tb.textContent = '';
     for (const [n, c, d] of EFFECTS()) { const r = tb.insertRow(), a = r.insertCell(), i = document.createElement('i'); i.style.background = c; a.append(i, n); r.insertCell().textContent = d ? km(d) : 'not on the ground'; }
-    { const g = groundText(); $('landNote').hidden = !g; set('landNote', g); }
+    { const g = groundText(); $('landNote').hidden = !g; set('landNote', g); $('beach').hidden = !(R.sea?.run > 1 && R.sea.shore != null && R.sea.coast > 400) || front(); }
     const best = Object.entries(Status.PLACES).map(([k, p]) => { const s = Status.solve({ ...R, place: k }), a = Status.at(s, 14 * 86400); return `${p.name}: ${a.level === 4 ? `dead at ${clock(s.deathBy[1])}` : a.level === 3 ? 'alive in bad shape' : a.level === 2 ? 'injured' : 'fine'}`; });
     set('future', `Two weeks later. ${best.join('. ')}.`);
   }
@@ -745,11 +763,11 @@
     const perm = async (n) => { try { return (await navigator.permissions.query({ name: n })).state; } catch { return 'unknown'; } };
     let g = gpuErr ? `failed: ${gpuErr.slice(0, 300)}` : gpu ? 'ok' : 'WebGL2 is missing';
     try { const x = document.createElement('canvas').getContext('webgl'), d = x.getExtension('WEBGL_debug_renderer_info'); g += `, ${x.getParameter(d ? d.UNMASKED_RENDERER_WEBGL : x.RENDERER)}`; } catch { /* no name */ }
-    const lines = ['Nuclear Eye phone check, version 22', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
+    const lines = ['Nuclear Eye phone check, version 23', navigator.userAgent, `Inside another app: ${inApp ? 'yes' : 'no'}. Secure address: ${isSecureContext ? 'yes' : 'no'}`,
       `Camera: ${V.bg === 'camera' ? `running, ${video.videoWidth}x${video.videoHeight}` : 'off'}, permission ${await perm('camera')}${V.camErr ? `, last error ${V.camErr}` : ''}`,
       `Compass: ${V.sensor ? `working, facing ${Math.round(lookAz())}°` : 'no signal'}${V.absolute ? ', knows north' : ', no north signal'}${F.off !== null ? `, both signals, unsteady by ${Math.round(F.dev)}°` : ''}${locked() ? ', locked' : ''}, picture delay ${Math.round(performance.now() - pictureTime())} ms${S.yaw ? `, moved by hand ${Math.round(S.yaw)}°` : ''}, permission ${V.motionState || 'not asked'}`,
-      `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} frames a second`,
-      `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
+      `Location: permission ${await perm('geolocation')}`, `3D cloud: ${g}${V.lost ? ', graphics were reset' : ''}, ${gpu ? `${gpu.plates.made} plates, ${Math.round(gpu.plates.px / 1000)}k in ${gpu.plates.parts} parts, ` : ''}speed ${Math.round(1 / Math.max(V.dtAvg || 1, 0.001))} pictures a second, ${(V.js || 0).toFixed(1)} ms each${V.meter?.n ? `. Last explosion: ${(V.meter.n / V.meter.s).toFixed(1)} pictures a second, longest wait ${Math.round(V.meter.worst * 1000)} ms` : ''}`,
+      `Roto: ${Sky.state}${Sky.view ? `, ${Math.round(Sky.ms)} ms, ${Sky.cv.width} px, ${Sky.keys.length} directions pinned` : ''}${Sky.err ? `, ${Sky.err}` : ''}`,
       ...(Seg.state === 'off' ? [] : [`Selfie: ${Seg.state}, ${Math.round(Seg.ms)} ms${Seg.err ? `, ${Seg.err}` : ''}`]),
       `Night: ${lateNow() ? 'yes' : 'no'}${Night.dark ? `, dark, ${Night.n} pictures laid over each other` : ''}, brightness ${Night.med ?? '?'}, sky from the ${Sky.from || 'nothing yet'}, lens ${Night.lens || 'left alone'}`,
       `Holding on to the picture: ${V.held ? `${Eye.on ? 'yes' : 'searching'}, match ${Math.round(Eye.score * 100)}%, ${Eye.keys.length} places, ${Eye.ms.toFixed(1)} ms, started over ${Eye.resets} times` : 'off (starts with the explosion)'}`,
@@ -783,7 +801,7 @@
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('none');
       await Promise.race([motion, new Promise((r) => setTimeout(r, 15000))]); // one question at a time
       let s; if (video.srcObject) video.srcObject.getTracks().forEach((t) => t.stop()); // most phones open one camera at a time
-      try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: self ? 'user' : 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } }); }
+      try { s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: self ? 'user' : 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } } }); }
       catch (e) { // some phones refuse the size or the lens: ask again for any camera
         if (e.name === 'NotAllowedError' || e.name === 'NotFoundError') throw e;
         s = await navigator.mediaDevices.getUserMedia({ audio: false, video: true });
@@ -806,9 +824,8 @@
     if (!V.manual) locate(true); // unless the person placed themselves by hand
   }
   $('selfBtn').onclick = () => startCamera(!front());
-  document.querySelectorAll('[data-print]').forEach((b) => (b.onclick = () => showPrint(b.dataset.print)));
   $('printBack').onclick = () => { $('print').hidden = true; $('printVid').pause(); };
-  const picture = async () => Me.which === 'video' ? new File([Film.blob], `nuclear-eye.${Film.ext}`, { type: Film.blob.type }) : new File([await new Promise((ok) => $('printCv').toBlob(ok, 'image/jpeg', 0.93))], Me.which === 'poster' ? 'nuclear-eye-shadow.jpg' : 'nuclear-eye-selfie.jpg', { type: 'image/jpeg' });
+  const picture = async () => new File([Film.blob], `nuclear-eye.${Film.ext}`, { type: Film.blob.type });
   const keep = (f) => { const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
   $('printSave').onclick = async () => { keep(await picture()); toast('Saved to your downloads.', 3000); };
   $('printShare').hidden = !navigator.canShare;
@@ -925,6 +942,6 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden && Film.on) filmStop(); if (document.hidden) V.playing = false; else if (V.bg === 'camera') { S.yaw = 0; north = null; hist.length = 0; fuseReset(); V.sensor = false; } });
   demoCity(); solve(); lookAtBomb(); sync(); if (stage.clientWidth && stage.clientHeight) ui(Status.at(R, 0), view(), lens());
   if (!gpu) toast('This browser cannot draw the 3D cloud. The numbers still work.', 9000);
-  window.NE = { locked, pictureTime, F, lookAz, Sky, Night, Sha, Me, Seg, stones, surge, change, Eye, view, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
+  window.NE = { get gpu() { return gpu; }, locked, pictureTime, F, lookAz, Sky, Night, Sha, Me, Seg, stones, surge, change, Eye, view, S, V, solve, sync, coords, get R() { return R; }, makeMask, maskC, gpuErr }; // for testing
   requestAnimationFrame(frame);
 }

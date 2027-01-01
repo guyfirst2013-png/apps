@@ -4,6 +4,7 @@
   const VS = `#version 300 es
   in vec2 a; out vec2 v; void main(){ v=a; gl_Position=vec4(a,0.,1.); }`;
   const FS = `#version 300 es
+  //DEFS
   precision highp float; precision highp sampler3D;
   in vec2 v; out vec4 o;
   uniform sampler3D N; uniform sampler2D M;
@@ -17,6 +18,9 @@
   uniform vec3 mb,md; uniform vec4 mt; // meteor: burst point, where it comes from, (distance still to go, speed km/s, glow, seconds since the burst)
   uniform vec4 mk; // its look: colour (0 meteor, 1 torpedo, 2 rod, 3 slug), smoke, how many side by side, clock
   uniform vec4 mo; uniform vec4 mc; // the Moon: direction and angular radius; cracks, daylight, on, clock
+  uniform float raw; // 1: only the cloud, for a plate
+  uniform sampler2D A0,A1; uniform vec3 aX0,aY0,aZ0,aX1,aY1,aZ1; uniform vec4 aT0,aT1; uniform float aK; // plates: direction, half size and middle as tangents, how far from the first to the second
+  vec4 plate(sampler2D S,vec3 d,vec3 x,vec3 y,vec3 z,vec4 t){ float f=dot(d,z); if(f<.05) return vec4(0.); vec2 q=(vec2(dot(d,x),dot(d,y))/f-t.zw)/t.xy; vec2 e=smoothstep(1.,.97,abs(q)); return texture(S,q*.5+.5)*e.x*e.y; }
   uniform float rotoOn, seed, film, floorZ; // floorZ: how far the dust continues below the horizon, behind the foreground
   float n3(vec3 p){ return texture(N,p).r; }
   float dens(vec3 p, bool fine){
@@ -64,6 +68,9 @@
     vec2 mv=vec2(dot(rd,mX),dot(rd,mY))/max(dot(rd,mZ),.05)/mT;
     float vis=mix(1.,smoothstep(.3,.7,texture(M,mv*.5+.5).r),rotoOn);
     vec3 col=vec3(0.); float T=1.;
+#ifndef MARCH
+    { vec4 p0=plate(A0,rd,aX0,aY0,aZ0,aT0), p1=plate(A1,rd,aX1,aY1,aZ1,aT1), pm=mix(p0,p1,aK); col=pm.rgb; T=1.-pm.a; }
+#else
     // bounding box of the cloud
     float B=max(cap.x*1.32,stem.w), top=cap.z+cap.y*1.45;
     vec3 lo=vec3(-B,-B,floorZ), hi=vec3(B,B,top), iv=1./(rd+vec3(1e-6));
@@ -97,7 +104,9 @@
         t+=ds;
       }
     }
+#endif
     float al=1.-T;
+    if(raw>.5){ o=vec4(col,al); return; }
     // expanding shock shell
     if(fx.w>.001){
       vec3 oc=cam-vec3(0.,0.,stem.w*0.+cap.z); float bq=dot(oc,rd), cc=dot(oc,oc);
@@ -131,6 +140,7 @@
       tr=1.-exp(-tr); col=col+tr*(1.-col); al=clamp(max(al,max(tr.r,max(tr.g,tr.b))),0.,1.);
       }
     }
+#ifdef MARCH
     if(mc.z>.5){ // the Moon at its true size
       float ca=dot(rd,mo.xyz), R=mo.w, far=atan(length(cross(rd,mo.xyz)),ca), pix=fwidth(far)*.9;
       if(far<R+pix*2.){
@@ -151,6 +161,7 @@
       }
       float halo=exp(-max(far-R,0.)*mix(26.,5.,smoothstep(0.,1.,R)))*.22*(1.-mc.y*.7)*step(R,far); col+=vec3(.8,.85,1.)*halo*(1.-al); al=max(al,halo*.6);
     }
+#endif
     col*=vis; al*=vis;
     // glow around the burst and whole-frame flash
     vec3 c0=normalize(vec3(0.,0.,cap.z)-cam); float ang=acos(clamp(dot(c0,rd),-1.,1.));
@@ -237,17 +248,16 @@
     const gl = canvas.getContext('webgl2', { alpha: true, premultipliedAlpha: true, antialias: false });
     if (!gl) return null;
     const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-    const pr = gl.createProgram();
-    gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); gl.linkProgram(pr); gl.useProgram(pr);
+    const build = (defs) => { const q = gl.createProgram(); gl.attachShader(q, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(q, sh(gl.FRAGMENT_SHADER, FS.replace('//DEFS', defs))); gl.bindAttribLocation(q, 0, 'a'); gl.linkProgram(q); if (!gl.getProgramParameter(q, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(q)); const L = {}; return { q, u: (n) => (L[n] ??= gl.getUniformLocation(q, n)) }; };
+    const full = build('#define MARCH'), light = build(''), pr = full.q; gl.useProgram(pr);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-    const a = gl.getAttribLocation(pr, 'a'); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
-    const U = {}; const u = (n) => (U[n] ??= gl.getUniformLocation(pr, n));
+    const a = 0; gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+    const u = full.u;
     gl.activeTexture(gl.TEXTURE0); noiseTexture(gl);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     for (const [k, val] of [['MIN_FILTER', 'LINEAR'], ['MAG_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE']]) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[val]);
-    gl.uniform1i(u('N'), 0); gl.uniform1i(u('M'), 1);
-    gl.viewport(0, 0, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); // make the phone prepare the shader now, not at detonation
+    for (const k of [light, full]) { gl.useProgram(k.q); for (const [n, i] of [['N', 0], ['M', 1], ['A0', 3], ['A1', 4]]) gl.uniform1i(k.u(n), i); gl.viewport(0, 0, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); } gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); // make the phone prepare the shader now, not at detonation
     const more = (vs, fs) => { const q = gl.createProgram(); gl.attachShader(q, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(q, sh(gl.FRAGMENT_SHADER, fs)); gl.bindAttribLocation(q, 0, vs === VS ? 'a' : 'p'); if (vs !== VS) gl.bindAttribLocation(q, 1, 'q'); gl.linkProgram(q); if (!gl.getProgramParameter(q, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(q)); const L = {}; return { q, u: (n) => (L[n] ??= gl.getUniformLocation(q, n)) }; };
     const quad = gl.getParameter(gl.ARRAY_BUFFER_BINDING), cloudVao = gl.createVertexArray(); gl.bindVertexArray(cloudVao); gl.bindBuffer(gl.ARRAY_BUFFER, quad); gl.enableVertexAttribArray(a); gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
     let sea = null, rocks = null, nearTex = null;
@@ -262,22 +272,62 @@
       const u = rocks.u; gl.useProgram(rocks.q); gl.bindVertexArray(rocks.vao); gl.bindBuffer(gl.ARRAY_BUFFER, rocks.buf); gl.bufferData(gl.ARRAY_BUFFER, p.rocks, gl.STREAM_DRAW);
       for (const k of ['cam', 'X', 'Y', 'Z', 'mX', 'mY', 'mZ']) gl.uniform3fv(u(k), p[k]); gl.uniform2fv(u('tn'), p.tn); gl.uniform2fv(u('mT'), p.mT); gl.uniform1i(u('M'), 1); gl.uniform1f(u('H'), h); gl.uniform1f(u('rotoOn'), p.mask ? 1 : 0); gl.uniform1f(u('light'), p.day[0]); gl.drawArrays(gl.POINTS, 0, p.rocks.length / 6);
     }
-    let scale = 0.5, slow = 0, fast = 0;
+    const setup = (k, p) => {
+      const u = k.u; gl.useProgram(k.q);
+      for (const n of ['cam', 'X', 'Y', 'Z', 'cap', 'sun', 'mX', 'mY', 'mZ']) gl.uniform3fv(u(n), p[n]);
+      for (const n of ['stem', 'st', 'fx']) gl.uniform4fv(u(n), p[n]);
+      gl.uniform4fv(u('mt'), p.mt || [0, 1, 0, 0]); gl.uniform4fv(u('mk'), p.mk || [0, 1, 1, 0]); gl.uniform4fv(u('mo'), p.mo || [0, 0, 1, 0.01]); gl.uniform4fv(u('mc'), p.mc || [0, 0, 0, 0]); gl.uniform3fv(u('mb'), p.mb || [0, 0, 0]); gl.uniform3fv(u('md'), p.md || [0, 0, 1]);
+      gl.uniform2fv(u('tn'), p.tn); gl.uniform2fv(u('mT'), p.mT); gl.uniform2fv(u('day'), p.day);
+      gl.uniform1f(u('rotoOn'), p.mask ? p.roto : 0); gl.uniform1f(u('seed'), 0.37); gl.uniform1f(u('film'), p.film); gl.uniform1f(u('floorZ'), p.floorZ); gl.uniform1f(u('raw'), 0);
+    };
+    /* Plates: the cloud is the expensive part, so it is not calculated anew for every picture. It is painted onto a still that hangs in space at the right place and size,
+       a few lines at a time. Every camera picture only looks at the last two stills, one fading into the next, and weaves them in behind houses and people. */
+    const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unit = (a) => { const l = Math.hypot(...a) || 1; return a.map((x) => x / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const Pl = { s: [0, 1, 2].map(() => ({ t: null, f: null, w: 0, h: 0, ok: false })), job: null, row: 0, parts: 5, px: 240000, from: null, to: null, since: 0, took: 160, made: 0 };
+    function room(s, w, h) {
+      if (!s.t) { s.t = gl.createTexture(); s.f = gl.createFramebuffer(); } if (s.w === w && s.h === h) return; s.w = w; s.h = h; gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, s.t);
+      for (const [k, val] of [['MIN_FILTER', 'LINEAR'], ['MAG_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE']]) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[val]);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); gl.bindFramebuffer(gl.FRAMEBUFFER, s.f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, s.t, 0); gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+    function frameFor(p) { // the smallest window in space that holds the whole cloud. null: it is all around us
+      const B = Math.max(p.cap[0] * 1.32, p.stem[3]), top = p.cap[2] + p.cap[1] * 1.45, mid = [-p.cam[0], -p.cam[1], Math.max(0, (top * 0.5 - p.cam[2]))], z = unit(mid), x = unit(cross(z, [0, 0, 1])), y = cross(x, z); let a = 9, b = -9, c = 9, d = -9;
+      for (const e of [-B, B]) for (const n of [-B, B]) for (const h of [p.floorZ, 0, top]) { const q = [e - p.cam[0], n - p.cam[1], h - p.cam[2]], f = dot(q, z); if (f < Math.hypot(...q) * 0.3) return null; const u = dot(q, x) / f, v = dot(q, y) / f; a = Math.min(a, u); b = Math.max(b, u); c = Math.min(c, v); d = Math.max(d, v); }
+      if (b - a > 4 || d - c > 4) return null; return { X: x, Y: y, Z: z, T: [(b - a) / 2, (d - c) / 2, (a + b) / 2, (c + d) / 2] };
+    }
+    function paint(p, now, dt) { // returns false when plates do not fit this moment
+      const jump = p.still && Pl.key !== p.key, W = frameFor(p); if (!W) { Pl.to = Pl.from = Pl.job = null; return false; }
+      if (dt > 0.05) { if (++Pl.slow > 8) { Pl.slow = 0; if (Pl.parts < 10) Pl.parts++; else Pl.px = Math.max(70000, Pl.px * 0.85); } Pl.quick = 0; } else if (dt < 0.038) { if (++Pl.quick > 60) { Pl.quick = 0; if (Pl.px < 240000) Pl.px = Math.min(240000, Pl.px * 1.15); else if (Pl.parts > 3) Pl.parts--; } Pl.slow = 0; }
+      if (p.still && Pl.key === p.key && Pl.to && !Pl.job && Pl.to.key === p.key && Pl.to.fine) return true; // nothing moves, nothing to do
+      const fresh = jump || !Pl.to; if (fresh) Pl.job = null; Pl.key = p.key;
+      if (!Pl.job) {
+        const s = Pl.s.find((q) => q !== Pl.from && q !== Pl.to), dens = Math.min(Math.sqrt((fresh ? Pl.px * 0.35 : Pl.px) / (4 * W.T[0] * W.T[1])), 1.15 * canvas.clientWidth / 2 / p.tn[0]), w = Math.max(16, Math.ceil(W.T[0] * 2 * dens / 32) * 32), h = Math.max(16, Math.ceil(W.T[1] * 2 * dens / 32) * 32); room(s, w, h);
+        Pl.job = { s, p: { ...p, fx: [0, 0, 0, 0], X: W.X, Y: W.Y, Z: W.Z, mask: null }, W, at: now, key: p.key, fine: !fresh }; Pl.row = 0;
+      }
+      const j = Pl.job, n = fresh ? 1 : Pl.parts, y0 = Math.floor(j.s.h * Pl.row / n), y1 = Math.min(j.s.h, Math.floor(j.s.h * (Pl.row + 1) / n)); gl.bindVertexArray(cloudVao); setup(full, j.p);
+      // a window that is not centred: shift the middle into the viewing direction
+      gl.uniform3fv(full.u('Z'), [0, 1, 2].map((i) => j.W.Z[i] + j.W.X[i] * j.W.T[2] + j.W.Y[i] * j.W.T[3])); gl.uniform2fv(full.u('tn'), [j.W.T[0], j.W.T[1]]); gl.uniform1f(full.u('raw'), 1);
+      gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, null); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, null);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, j.s.f); gl.viewport(0, 0, j.s.w, j.s.h); gl.enable(gl.SCISSOR_TEST); gl.scissor(0, y0, j.s.w, y1 - y0); gl.disable(gl.BLEND); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.SCISSOR_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (++Pl.row >= n) { Object.assign(j.s, { X: j.W.X, Y: j.W.Y, Z: j.W.Z, T: j.W.T, key: j.key, fine: j.fine }); Pl.from = fresh ? j.s : Pl.to; Pl.to = j.s; Pl.took = Math.min(700, Math.max(30, now - (Pl.since || now - 160))); Pl.since = now; Pl.job = null; Pl.made++; }
+      return !!Pl.to;
+    }
+    function hang(now) {
+      const u = light.u, k = Pl.from === Pl.to ? 1 : Math.min(1, (now - Pl.since) / Pl.took);
+      [Pl.from, Pl.to].forEach((s, i) => { gl.activeTexture(gl.TEXTURE3 + i); gl.bindTexture(gl.TEXTURE_2D, s.t); gl.uniform3fv(u('aX' + i), s.X); gl.uniform3fv(u('aY' + i), s.Y); gl.uniform3fv(u('aZ' + i), s.Z); gl.uniform4fv(u('aT' + i), s.T); }); gl.uniform1f(u('aK'), k);
+    }
+    let scale = 0.5, slow = 0, fast = 0, empty = false; Pl.slow = Pl.quick = 0;
     return {
+      get empty() { return empty; }, plates: Pl,
       draw(p, dt) { // p: numbers prepared by app.js
-        // keep it smooth on weaker phones by changing the render size
-        if (dt > 0.045) { if (++slow > 12 && scale > 0.2) { scale *= 0.85; slow = 0; } fast = 0; }
-        else if (dt < 0.022) { if (++fast > 90 && scale < 0.75) { scale *= 1.12; fast = 0; } slow = 0; }
-        const w = Math.max(2, Math.round(canvas.clientWidth * (p?.sharp ? 1.1 : scale) * Math.min(devicePixelRatio, 2) * 0.8)), h = Math.max(2, Math.round(canvas.clientHeight * (p?.sharp ? 1.1 : scale) * Math.min(devicePixelRatio, 2) * 0.8));
+        if (!p) { if (!empty) { gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); empty = true; } Pl.from = Pl.to = Pl.job = null; return; }
+        empty = false; const now = performance.now(), plates = p.plates && paint(p, now, dt); if (!p.plates) Pl.from = Pl.to = Pl.job = null;
+        // what has to be calculated for every picture (the flash, water, the Moon) gets a smaller picture on weaker phones
+        if (!plates || p.sea) { if (dt > 0.05) { if (++slow > 8 && scale > (p.sea || p.rocks ? 0.34 : 0.2)) { scale *= 0.85; slow = 0; } fast = 0; } else if (dt < 0.038) { if (++fast > 60 && scale < 0.75) { scale *= 1.12; fast = 0; } slow = 0; } }
+        const k = (p.sharp ? 1.1 : plates && !p.sea ? 0.8 : scale) * Math.min(devicePixelRatio, 2) * 0.8, w = Math.max(2, Math.round(canvas.clientWidth * k)), h = Math.max(2, Math.round(canvas.clientHeight * k));
         if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
-        gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
-        if (!p) return; gl.useProgram(pr); gl.bindVertexArray(cloudVao); gl.activeTexture(gl.TEXTURE1); gl.disable(gl.BLEND);
-        if (p.mask) { gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.mask); }
-        for (const k of ['cam', 'X', 'Y', 'Z', 'cap', 'sun', 'mX', 'mY', 'mZ']) gl.uniform3fv(u(k), p[k]);
-        for (const k of ['stem', 'st', 'fx']) gl.uniform4fv(u(k), p[k]);
-        gl.uniform4fv(u('mt'), p.mt || [0, 1, 0, 0]); gl.uniform4fv(u('mk'), p.mk || [0, 1, 1, 0]); gl.uniform4fv(u('mo'), p.mo || [0, 0, 1, 0.01]); gl.uniform4fv(u('mc'), p.mc || [0, 0, 0, 0]); gl.uniform3fv(u('mb'), p.mb || [0, 0, 0]); gl.uniform3fv(u('md'), p.md || [0, 0, 1]);
-        gl.uniform2fv(u('tn'), p.tn); gl.uniform2fv(u('mT'), p.mT); gl.uniform2fv(u('day'), p.day);
-        gl.uniform1f(u('rotoOn'), p.mask ? p.roto : 0); gl.uniform1f(u('seed'), 0.37); gl.uniform1f(u('film'), p.film); gl.uniform1f(u('floorZ'), p.floorZ);
+        gl.viewport(0, 0, w, h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); gl.disable(gl.BLEND); gl.bindVertexArray(cloudVao);
+        gl.activeTexture(gl.TEXTURE1); if (p.mask) { gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, p.mask); }
+        setup(plates ? light : full, p); if (plates) hang(now);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         if (p.rocks || p.sea) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); if (p.rocks) drawRocks(p, h); if (p.sea) drawSea(p); gl.disable(gl.BLEND); }
       },

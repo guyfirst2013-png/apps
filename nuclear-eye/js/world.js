@@ -51,10 +51,34 @@
       const from = Math.max(coast.d, Dtc / 2, 100), A = (Math.min(0.14 * Dtc, h) * Dtc) / 2 / from; let time = 0; for (let k = 1; k <= Math.min(i, line.length - 1); k++) time += (line[k].d - line[k - 1].d) / Math.sqrt(G * Math.max(line[k - 1].w.depth, 3));
       const run = Math.min(Math.max(A ** 0.8 * h ** 0.2, A), 1500), reach = 0.06 * run ** (4 / 3) / 0.035 ** 2, ground = last.e - g0.w.level;
       const depth = wetAll ? run : run * Math.max(0, 1 - x / Math.max(reach, 1)) - ground;
-      if (run > 0.15) out.sea = { name: g0.w.name, deep: h, Dtc, A, run, reach, coast: x, coastTime: time, arrive: time + x / Math.max(3, 0.7 * Math.sqrt(G * Math.max(run, 1))), depth, ground, level: g0.w.level };
+      if (run > 0.15) out.sea = { shore: wetAll ? null : coast.d / dist, name: g0.w.name, deep: h, Dtc, A, run, reach, coast: x, coastTime: time, arrive: time + x / Math.max(3, 0.7 * Math.sqrt(G * Math.max(run, 1))), depth, ground, level: g0.w.level };
     }
     return out;
   }
+  /* The same wave on a map: it spreads from the hit through every strait and round every island, as fast as the depth allows, and runs up the coasts until the land is too high.
+     Returns an n x n grid, north on top: e height, wet, T seconds until the wave is there (Infinity: never), and the box it covers. */
+  async function spread(gz, me, dist, sea) {
+    const n = 144, half = Math.max(dist * 0.72, 12000), mid = { lat: (gz.lat + me.lat) / 2, lon: (gz.lon + me.lon) / 2 }, cs = Math.cos(mid.lat * D), cell = (half * 2) / n, z = clamp(Math.round(Math.log2((156543 * cs) / cell)), 3, 9), N = n * n;
+    const at = (i) => ({ lat: mid.lat + (half - ((i / n | 0) + 0.5) * cell) / 110574, lon: mid.lon + (((i % n) + 0.5) * cell - half) / (111320 * cs) }), cellOf = (p) => { const x = Math.floor(((p.lon - mid.lon) * 111320 * cs + half) / cell), y = Math.floor((half - (p.lat - mid.lat) * 110574) / cell); return x >= 0 && y >= 0 && x < n && y < n ? y * n + x : -1; };
+    const e = new Float32Array(N), wetC = new Uint8Array(N), T = new Float64Array(N).fill(Infinity), raw = await Promise.all(Array.from({ length: N }, (_, i) => height(at(i), z))), depth = new Float32Array(N);
+    for (let i = 0; i < N; i++) { const w = wet(at(i), raw[i]); e[i] = w ? w.level : raw[i]; if (w && w.level === sea.level) { wetC[i] = 1; depth[i] = w.depth; } }
+    const s = cellOf(gz); if (s < 0) return null; wetC[s] = 1; depth[s] ||= sea.deep; T[s] = 0;
+    const len = new Float32Array(N), run = new Float32Array(N), dry = new Float32Array(N), heap = [[0, s]];
+    const push = (a) => { let i = heap.push(a) - 1; while (i) { const p = (i - 1) >> 1; if (heap[p][0] <= a[0]) break; heap[i] = heap[p]; i = p; } heap[i] = a; }, pop = () => { const r = heap[0], a = heap.pop(); if (heap.length) { let i = 0; for (;;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[c][0] >= a[0]) break; heap[i] = heap[c]; i = c; } heap[i] = a; } return r; };
+    while (heap.length) {
+      const [t, i] = pop(); if (t > T[i]) continue; const x = i % n, y = (i / n) | 0;
+      for (let dy = -2; dy < 3; dy++) for (let dx = -2; dx < 3; dx++) { // 16 directions, so that the rings come out round
+        if (Math.max(Math.abs(dx), Math.abs(dy)) === 2 && (dx * dy === 0 || Math.abs(dx * dy) === 4)) continue;
+        const X = x + dx, Y = y + dy, j = Y * n + X; if (!dx && !dy || X < 0 || Y < 0 || X >= n || Y >= n) continue; if (Math.abs(dx * dy) === 2 && !(wetC[i] && wetC[j] && wetC[(y + Math.trunc(dy / 2)) * n + x + Math.trunc(dx / 2)])) continue; const step = cell * Math.hypot(dx, dy); let R = 0, w = 0, v;
+        if (wetC[j]) { if (!wetC[i]) continue; v = Math.sqrt(G * Math.max(depth[j], 3)); }
+        else { R = wetC[i] ? runUp(sea.Dtc, sea.deep, len[i]) : run[i]; w = dry[i] + step * (wetC[i] ? 0.5 : 1); if (R < 0.3 || R * (1 - w / reachOf(R)) <= e[j] - sea.level) continue; v = Math.max(3, 0.7 * Math.sqrt(G * R)); }
+        const q = t + step / v; if (q < T[j]) { T[j] = q; len[j] = len[i] + step; run[j] = R; dry[j] = w; push([q, j]); }
+      }
+    }
+    return { n, e, wet: wetC, depth, T, cell, gz: s, me: cellOf(me) };
+  }
+  // height of the wave on a coast at this distance from the hit, and how far it runs inland over built-up ground
+  const runUp = (Dtc, h, d) => { const A = (Math.min(0.14 * Dtc, h) * Dtc) / 2 / Math.max(d, Dtc / 2, 100); return Math.min(Math.max(A ** 0.8 * h ** 0.2, A), 1500); }, reachOf = (r) => Math.max(1, (0.06 * r ** (4 / 3)) / 0.035 ** 2);
   /* Rocks from a crater: how thick they lie where you stand, how big, and when. Dtc from the final crater D. */
   function debris(rock, dist) {
     if (!rock || !rock.crater || rock.moon || !(rock.crater > 60)) return null;
@@ -70,6 +94,6 @@
     }
     return L;
   }
-  root.World = { profile, solve, debris, shower, wet, height };
+  root.World = { spread, profile, solve, debris, shower, wet, height };
   if (typeof module !== 'undefined') module.exports = root.World;
 })(typeof window !== 'undefined' ? window : globalThis);
